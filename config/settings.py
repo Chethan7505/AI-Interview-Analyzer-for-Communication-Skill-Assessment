@@ -17,7 +17,8 @@ import os
 
 # __file__ = config/settings.py
 # dirname(__file__) = config/
-# dirname(dirname(__file__)) = project root (ai_interview_analyzer/)
+# dirname(dirname(__file__)) = project root
+# This resolves correctly regardless of where the project folder is located.
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # All pipeline outputs go here — never write to project root
@@ -28,146 +29,198 @@ VIDEO_OUTPUT_DIR = os.path.join(OUTPUT_DIR, "video")
 FINAL_OUTPUT_DIR = os.path.join(OUTPUT_DIR, "final")
 LOGS_DIR         = os.path.join(BASE_DIR, "logs")
 
-# Default asset path for CLI / testing
 DEFAULT_ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # AUDIO PIPELINE — MODULE 1 (Extraction)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Whisper's internal processing runs at exactly 16,000 Hz.
-# Extracting at this rate means no resampling overhead during transcription.
-AUDIO_SAMPLE_RATE = 16000  # Hz
+AUDIO_SAMPLE_RATE = 16000  # Hz — Whisper's native rate, no resampling needed
 
 # ─────────────────────────────────────────────────────────────────────────────
 # AUDIO PIPELINE — MODULE 2 (Whisper Transcription)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Model selection rationale (do not change without hardware justification):
-#   tiny   → 39M params,  ~74% accuracy   — too weak for technical speech
-#   base   → 74M params,  ~83% accuracy   — acceptable for prototyping only
-#   small  → 244M params, ~88-89% accuracy — best for 4GB VRAM GPU ← OUR CHOICE
-#   medium → 769M params, ~92% accuracy   — risks CUDA OOM on long videos
-#   large  → 1.5B params, ~95% accuracy   — requires 10+ GB VRAM, not viable
+# Model selection rationale:
+#   tiny   → 39M params,  ~74% accuracy   — too weak
+#   base   → 74M params,  ~83% accuracy   — prototyping only
+#   small  → 244M params, ~88-89% accuracy — best for 4GB VRAM ← OUR CHOICE
+#   medium → 769M params, ~92% accuracy   — risks CUDA OOM
+#   large  → 1.5B params, ~95% accuracy   — needs 10+ GB VRAM
 WHISPER_MODEL_SIZE = "small"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # AUDIO PIPELINE — MODULE 3 (WPM + Pause Detection)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Pause classification tiers (seconds)
-# Values chosen from speech-language pathology literature:
-#   < 0.3s  → not a meaningful pause (word boundary artifact, not hesitation)
-#   0.3–1.0 → short: natural breathing, comma-level pause — acceptable
-#   1.0–2.0 → medium: sentence-boundary or thinking pause — note if frequent
-#   > 2.0   → long: clear hesitation / loss of thought — always flag to user
+# Pause tiers from speech-language pathology literature:
+#   < 0.3s  → word boundary artifact, ignore
+#   0.3–1.0 → short: natural breath/comma pause
+#   1.0–2.0 → medium: sentence boundary or thinking pause
+#   > 2.0   → long: hesitation — always flag
 PAUSE_THRESHOLDS = {
     "short":  (0.3, 1.0),
     "medium": (1.0, 2.0),
     "long":   (2.0, float("inf"))
 }
 
-# WPM reference ranges for interview speech assessment
-# Source: Toastmasters International + speech therapy benchmarks
-#   < 90 WPM   → too slow — listener disengages
-#   90–119     → slightly slow — acceptable, especially for technical content
-#   120–160    → ideal interview pace — clear and confident
-#   > 160      → too fast — hard to follow, signals nervousness
+# WPM benchmarks — Toastmasters International + speech therapy sources
 WPM_TOO_SLOW   = 90
 WPM_IDEAL_LOW  = 120
 WPM_IDEAL_HIGH = 160
 WPM_TOO_FAST   = 180
 
 # ─────────────────────────────────────────────────────────────────────────────
-# AUDIO PIPELINE — MODULE 4 (Lexical Filler Detection)
+# AUDIO PIPELINE — MODULE 4 (Lexical Filler Detection — SCORING)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# IMPORTANT — Why "so", "right", "okay", "well" are NOT included:
-#
-#   These words appear constantly in legitimate technical explanations:
-#       "So the way recursion works is..."     → "so" = discourse connector
-#       "Right, but the edge case here is..."  → "right" = acknowledgment
-#       "Okay so let me explain..."            → "okay" = transition marker
-#
-#   Without sentence-context analysis, detecting these as fillers produces
-#   false positives that wrongly penalize candidates for normal speech.
-#   They will be added back once NLP pipeline provides context-aware tagging.
-#   (Tracked: Phase 2 enhancement — context-sensitive filler detection)
-
+# These are used in Phase 1 for COUNTING fillers and penalizing score.
+# "so", "right", "okay", "well" excluded — high false positive rate in
+# technical explanations (e.g. "So the way recursion works is...")
 FILLER_WORDS = [
-    # Core hesitation sounds (high confidence — almost always fillers)
     "um", "uh", "uhh", "umm",
-    # Verbal tics (context-dependent but high-frequency as fillers)
     "like",
-    "you know",
-    "you know what i mean",
-    "basically",
-    "literally",
-    "actually",
-    "kind of",
-    "sort of",
-    "i mean",
-    # Vocal sounds Whisper transcribes when it catches them
-    "hmm",
-    "er",
-    "ah"
+    "you know", "you know what i mean",
+    "basically", "literally", "actually",
+    "kind of", "sort of", "i mean",
+    "hmm", "er", "ah"
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # AUDIO PIPELINE — MODULE 5 (Non-Lexical Filler Detection)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# These thresholds were calibrated on clean studio recordings.
-# In noisy environments, energy_threshold may need raising to 0.005.
-# Calibration guide:
-#   If too many false positives (noise detected as filler) → raise energy_threshold
-#   If real fillers are being missed → lower energy_threshold or zcr_threshold
-
-# Minimum RMS energy to consider a pause window as "containing sound"
-# Below this = pure silence
 NONLEXICAL_ENERGY_THRESHOLD = 0.002
-
-# Maximum Zero Crossing Rate to consider a sound as "voiced"
-# Voiced sounds (vowels, hums) have LOW ZCR (smooth waveform)
-# Noise and fricatives have HIGH ZCR (oscillates rapidly)
 NONLEXICAL_ZCR_THRESHOLD    = 0.15
-
-# Margin applied to each side of a pause window before analysis
-# Prevents bleeding into adjacent word audio
-NONLEXICAL_PAUSE_MARGIN_SEC = 0.05   # 50ms
-
-# Minimum pause duration (after margin removal) to analyze
-NONLEXICAL_MIN_PAUSE_SEC    = 0.15   # 150ms — shorter = likely boundary artifact
+NONLEXICAL_PAUSE_MARGIN_SEC = 0.05
+NONLEXICAL_MIN_PAUSE_SEC    = 0.15
 
 # ─────────────────────────────────────────────────────────────────────────────
 # AUDIO PIPELINE — MODULE 6 (Pitch Analysis)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# pyin frequency search range
-# C2 (~65 Hz)  = floor of male bass voice
-# C7 (~2093 Hz) = ceiling well above any natural speech — safe upper bound
-PITCH_FMIN_NOTE   = "C2"
-PITCH_FMAX_NOTE   = "C7"
-
-# Analysis window for pyin (samples at 16kHz)
-# 2048 samples = 128ms window — good balance of time and frequency resolution
+PITCH_FMIN_NOTE    = "C2"
+PITCH_FMAX_NOTE    = "C7"
 PITCH_FRAME_LENGTH = 2048
 
-# Pitch variation score thresholds (coefficient of variation = std/mean × 100)
-# < 10%  → monotone delivery — robotic, disengaging
-# 10–20% → moderate variation — acceptable
-# > 20%  → expressive delivery — engaging, confident
-PITCH_VARIATION_MONOTONE  = 10.0
-PITCH_VARIATION_MODERATE  = 20.0
+PITCH_VARIATION_MONOTONE = 10.0   # % — below this = monotone
+PITCH_VARIATION_MODERATE = 20.0   # % — above this = expressive
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NLP PIPELINE — MODULE 1 (Transcript Cleaner — CLEANING only)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# CRITICAL DISTINCTION vs FILLER_WORDS above:
+#
+#   FILLER_WORDS (Phase 1):
+#       PURPOSE — SCORING/COUNTING. We count how many times candidate said these.
+#       SCOPE — broader list including "like", "basically" (context-dependent)
+#
+#   NLP_FILLER_PATTERNS (Phase 2):
+#       PURPOSE — CLEANING. We REMOVE these from text before grammar/NLP analysis.
+#       SCOPE — ONLY sounds with zero semantic value, safe to delete anywhere.
+#
+#   Why we do NOT remove "like", "basically", "so", "right", "okay" here:
+#       "I was like, completely wrong about that."   → "like" = part of sentence
+#       "Basically, recursion calls itself."         → discourse marker, not noise
+#       Removing mid-sentence words breaks syntactic structure.
+#       LanguageTool then flags OUR removals as errors — corrupting grammar score.
+
+NLP_FILLER_PATTERNS = [
+    r'\bum+\b',    # um, umm, ummm  → pure hesitation sound
+    r'\buh+\b',    # uh, uhh        → pure hesitation sound
+    r'\bhmm+\b',   # hm, hmm, hmmm  → voiced thinking sound
+    r'\beh\b',     # eh             → filler interjection
+    r'\ber\b',     # er             → British/Indian hesitation marker
+]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NLP PIPELINE — MODULE 2 (Grammar Analysis)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Technical terms LanguageTool incorrectly flags as errors.
+# Add domain-specific terms as the project grows.
+TECH_WHITELIST = {
+    "whisper", "mediapipe", "opencv", "spacy", "groq", "llama",
+    "ffmpeg", "bca", "pca", "streamlit", "fastapi", "jupyter",
+    "numpy", "librosa", "pytorch", "tensorflow", "anaconda",
+    "api", "nlp", "ml", "ai", "mit", "fgc", "json", "wav",
+    "github", "conda", "pip", "venv", "lstm", "bert", "gpt",
+    "cuda", "gpu", "cpu", "ram", "sql", "nosql", "http", "url"
+}
+
+# Normalizes LanguageTool's inconsistent category strings into stable buckets.
+GRAMMAR_CATEGORY_MAP = {
+    "grammar"        : "GRAMMAR",
+    "possible typo"  : "SPELLING",
+    "typos"          : "SPELLING",
+    "spelling"       : "SPELLING",
+    "typography"     : "TYPOGRAPHY",
+    "punctuation"    : "TYPOGRAPHY",
+    "style"          : "STYLE",
+    "plain english"  : "STYLE",
+    "redundancy"     : "STYLE",
+    "collocations"   : "GRAMMAR",
+    "confused words" : "GRAMMAR",
+}
+
+GRAMMAR_KNOWN_CATEGORIES = {"GRAMMAR", "TYPOGRAPHY", "STYLE", "SPELLING", "OTHER"}
+
+# Grammar score = 100 - (error_density_per_100_words × PENALTY)
+# 3 errors/100w → 100 - (3 × 8) = 76  "Acceptable"
+# 6 errors/100w → 100 - (6 × 8) = 52  "Needs work"
+# Calibrated to align with human assessor benchmarks at 2–8 errors/100w range.
+GRAMMAR_PENALTY_PER_ERROR_DENSITY = 8.0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NLP PIPELINE — MODULE 3 (Vocabulary Scoring)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Root TTR = unique_content_words / sqrt(total_content_words)
+#   < 4    → low diversity — repetitive speech
+#   4–6    → medium — acceptable for technical content
+#   > 6    → high — strong vocabulary range
+VOCAB_ROOT_TTR_LOW    = 4.0
+VOCAB_ROOT_TTR_MEDIUM = 6.0
+
+# Lexical density = content_words / all_words
+#   < 0.40       → too many function/filler words
+#   0.40–0.65    → good range for interview speech
+#   > 0.65       → overly dense, may sound robotic
+VOCAB_LEX_DENSITY_LOW  = 0.40
+VOCAB_LEX_DENSITY_HIGH = 0.65
+
+# Root TTR of 10 = exceptional. Used to normalize bar chart to 0–1 range.
+VOCAB_ROOT_TTR_DISPLAY_MAX = 10.0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NLP PIPELINE — MODULE 4 (Semantic Coherence)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Cosine similarity below this = topic drift between adjacent sentences.
+# Calibrated for en_core_web_sm averaged vectors.
+COHERENCE_DRIFT_THRESHOLD     = 0.30
+
+# Minimum word count for a sentence to be included in coherence analysis.
+# Shorter sentences = insufficient semantic content for valid vector comparison.
+COHERENCE_MIN_SENTENCE_WORDS  = 5
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NLP PIPELINE — MODULE 5 (AI Feedback via Groq)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Always check https://console.groq.com/docs/models for latest available model.
+# llama3-70b-8192 was decommissioned — do NOT revert to it.
+GROQ_MODEL       = "llama-3.3-70b-versatile"
+GROQ_MAX_TOKENS  = 1000
+GROQ_TEMPERATURE = 0.3   # Low = consistent, professional tone
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PHASE 4 — SCORING ENGINE WEIGHTS (placeholder — finalized in Phase 4)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# These are preliminary weights. Do NOT use until scoring_engine.py is built.
-# Listed here so the rationale is documented early.
 SCORING_WEIGHTS = {
-    "audio": 0.30,   # WPM, pauses, fillers, pitch
-    "nlp":   0.35,   # grammar, vocabulary, coherence, AI feedback
-    "video": 0.35,   # presence, head pose, gaze, blink, expression
+    "audio": 0.30,
+    "nlp":   0.35,
+    "video": 0.35,
 }
