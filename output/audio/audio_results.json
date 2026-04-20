@@ -1,0 +1,126 @@
+{
+  "transcript": "My name is Chetan Chirag. I am from finally a PCA with a strong focus on building practical and full stack systems. Processing MP4. Okay, I recently worked on like yeah I recently worked on AI interview analyzer and practice processing MP4 interview videos and end-to-end extracting speeches using faster whisper. Yeah using Librosa and performing facial landmark analysis with media pie. The system generates structured performance response automatically. My strength is I don't just learn theory I build working systems. Yes like and real usability. I always focus on multiple models and performance and real usability in the real world. I am currently looking to apply my skills to build scalable AI driven application. Yes like artificial intelligence is my mainstream and machine learning is also an important thing. Thank you.",
+  "language": "en",
+  "wpm_pause": {
+    "gross_wpm": 76.9,
+    "net_wpm": 96.5,
+    "total_words": 134,
+    "speech_duration_s": 104.51,
+    "total_pause_time_s": 21.16,
+    "net_speaking_time_s": 83.35,
+    "pause_counts": {
+      "short": 2,
+      "medium": 2,
+      "long": 4
+    },
+    "long_pauses": [
+      {
+        "after_word": "systems.",
+        "before_word": "Processing",
+        "gap_seconds": 2.92,
+        "tier": "long",
+        "timestamp": 8.46
+      },
+      {
+        "after_word": "whisper.",
+        "before_word": "Yeah",
+        "gap_seconds": 6.04,
+        "tier": "long",
+        "timestamp": 29.66
+      },
+      {
+        "after_word": "automatically.",
+        "before_word": "My",
+        "gap_seconds": 3.6,
+        "tier": "long",
+        "timestamp": 55.48
+      },
+      {
+        "after_word": "systems.",
+        "before_word": "Yes",
+        "gap_seconds": 4.56,
+        "tier": "long",
+        "timestamp": 66.6
+      }
+    ]
+  },
+  "fillers": {
+    "filler_counts": {
+      "like": 3
+    },
+    "total_fillers": 3,
+    "filler_ratio_%": 2.27
+  },
+  "nonlexical_fillers": {
+    "total_nonlexical": 6,
+    "total_pauses_analyzed": 8,
+    "fillers": [
+      {
+        "timestamp": 8.51,
+        "duration_s": 2.92,
+        "after_word": "systems.",
+        "rms_energy": 0.01241,
+        "zcr": 0.1054,
+        "is_filler": true,
+        "tier": "long"
+      },
+      {
+        "timestamp": 29.71,
+        "duration_s": 6.04,
+        "after_word": "whisper.",
+        "rms_energy": 0.02328,
+        "zcr": 0.067,
+        "is_filler": true,
+        "tier": "long"
+      },
+      {
+        "timestamp": 55.53,
+        "duration_s": 3.6,
+        "after_word": "automatically.",
+        "rms_energy": 0.00452,
+        "zcr": 0.1053,
+        "is_filler": true,
+        "tier": "long"
+      },
+      {
+        "timestamp": 66.65,
+        "duration_s": 4.56,
+        "after_word": "systems.",
+        "rms_energy": 0.01374,
+        "zcr": 0.1361,
+        "is_filler": true,
+        "tier": "long"
+      },
+      {
+        "timestamp": 77.91,
+        "duration_s": 1.44,
+        "after_word": "usability.",
+        "rms_energy": 0.00656,
+        "zcr": 0.1178,
+        "is_filler": true,
+        "tier": "medium"
+      },
+      {
+        "timestamp": 94.26,
+        "duration_s": 1.14,
+        "after_word": "application.",
+        "rms_energy": 0.00916,
+        "zcr": 0.1035,
+        "is_filler": true,
+        "tier": "medium"
+      }
+    ],
+    "thresholds_used": {
+      "energy_threshold": 0.002,
+      "zcr_threshold": 0.15
+    }
+  },
+  "pitch": {
+    "pitch_mean_hz": 129.19,
+    "pitch_std_hz": 29.2,
+    "pitch_min_hz": 65.41,
+    "pitch_max_hz": 225.14,
+    "variation_score_%": 22.6,
+    "duration_seconds": 105.56
+  }
+}
