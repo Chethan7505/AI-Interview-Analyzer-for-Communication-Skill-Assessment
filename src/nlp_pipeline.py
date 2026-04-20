@@ -1,3 +1,4 @@
+
 """
 src/nlp_pipeline.py
 ───────────────────
@@ -85,7 +86,7 @@ def _load_groq_api_key() -> str:
         1. GROQ_API_KEY already set in system environment (e.g. CI/CD, Render)
         2. .env file in project root (local development)
 
-    Why not hardcode the key?
+    Why not hardcode the key? 
         A hardcoded key in source code will be committed to GitHub.
         GitHub scans for exposed secrets and so do attackers.
         Groq will automatically revoke publicly exposed keys.
