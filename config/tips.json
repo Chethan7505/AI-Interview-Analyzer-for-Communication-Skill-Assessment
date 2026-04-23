@@ -1,0 +1,134 @@
+{
+  "categories": {
+    "structure": {
+      "label": "Answer Structure",
+      "icon": "🏗️",
+      "tips": [
+        {
+          "title": "Use the STAR Method",
+          "body": "Every behavioral answer should have four parts: Situation (set the scene), Task (your responsibility), Action (exactly what YOU did — not your team), Result (quantified outcome). Without all four, the answer feels incomplete."
+        },
+        {
+          "title": "Lead with the Answer",
+          "body": "Don't make the interviewer wait. State your main point first, then explain it. 'I reduced API latency by 40% — here is how I did it' is stronger than five sentences of context before the result."
+        },
+        {
+          "title": "One Story Per Question",
+          "body": "Picking two or three experiences to cover one question signals that none of them are strong enough alone. Pick your best example and go deep — specificity is more impressive than breadth."
+        },
+        {
+          "title": "Keep Answers to 90-120 Seconds",
+          "body": "Most interview answers should be 1.5 to 2 minutes. Shorter than 60 seconds feels underprepared. Longer than 3 minutes loses the interviewer. Practice hitting the 90-second mark."
+        },
+        {
+          "title": "End with a Clear Result",
+          "body": "Answers that trail off without a result feel unresolved. Always close with: what happened, what changed, what you learned, or what you would do differently. Give the interviewer a landing point."
+        }
+      ]
+    },
+    "delivery": {
+      "label": "Verbal Delivery",
+      "icon": "🎤",
+      "tips": [
+        {
+          "title": "Replace Fillers with Pauses",
+          "body": "Every 'um', 'uh', or 'like' can be replaced with a deliberate 1-second pause. A pause sounds confident. A filler sounds unprepared. The pause feels longer to you than it does to the listener."
+        },
+        {
+          "title": "Speak at 120-160 Words Per Minute",
+          "body": "This is the optimal interview pace — clear, confident, easy to follow. Recording yourself and counting words per minute is the only reliable way to calibrate this. Most nervous speakers go too fast."
+        },
+        {
+          "title": "Vary Your Pitch on Key Words",
+          "body": "Monotone delivery sounds disengaged. Naturally emphasise numbers ('we reduced costs by forty per cent'), outcomes, and action verbs. The emphasis should feel organic, not theatrical."
+        },
+        {
+          "title": "Long Pauses Signal Hesitation",
+          "body": "A pause under 1 second is a thinking beat — normal. A pause over 2 seconds signals that you are struggling to recall or are not prepared. Outline your answer mentally in 3 seconds before you start speaking."
+        },
+        {
+          "title": "Avoid Upspeak",
+          "body": "Ending statements as if they are questions (rising intonation) undermines credibility. Statements should end with a falling pitch. Questions end with a rise. Record yourself to catch this habit."
+        }
+      ]
+    },
+    "nonverbal": {
+      "label": "Non-Verbal Presence",
+      "icon": "📷",
+      "tips": [
+        {
+          "title": "Treat the Camera as Eye Contact",
+          "body": "In video interviews, looking at the interviewer's face on screen feels like you are looking down. Looking directly at the camera lens is the equivalent of eye contact. Position the camera at eye level."
+        },
+        {
+          "title": "Forward-Facing Head Position",
+          "body": "A tilted or turned head reads as disengagement or distraction. Keep your head neutral and square to the camera. Small nods (2-4 per minute) signal active engagement — constant nodding looks anxious."
+        },
+        {
+          "title": "Blink Naturally",
+          "body": "Staring without blinking looks intense and uncomfortable. An elevated blink rate (over 30 per minute) is a common sign of anxiety. Slow, deliberate breathing naturally normalises your blink rate."
+        },
+        {
+          "title": "Stable Expression Builds Trust",
+          "body": "Excessive facial movement — frowning, grimacing, over-smiling — reads as emotional instability under pressure. Aim for a calm baseline: slight, natural smile and a relaxed brow."
+        },
+        {
+          "title": "Frame Yourself Properly",
+          "body": "Your face should occupy the top two-thirds of the frame. Too much headroom looks like you are shrinking. Too close looks aggressive. Sit 60-80 cm from the camera with your head centred."
+        }
+      ]
+    },
+    "content": {
+      "label": "Content Quality",
+      "icon": "💡",
+      "tips": [
+        {
+          "title": "Quantify Every Outcome",
+          "body": "'I improved performance' is weak. 'I reduced API response time by 40% over two sprints, which dropped customer complaints by 60%' is strong. If you cannot quantify, estimate — 'roughly 30% faster' is better than nothing."
+        },
+        {
+          "title": "The Action Must Be Yours",
+          "body": "The single most common STAR mistake: describing what the team did instead of what you specifically did. Use 'I', not 'we'. The interviewer is evaluating you, not your team."
+        },
+        {
+          "title": "Vocabulary Signals Expertise",
+          "body": "Using precise domain vocabulary — without over-explaining it — signals fluency in your field. Vague words ('thing', 'stuff', 'kind of') signal shallow knowledge. Prepare your top 10 field-specific terms."
+        },
+        {
+          "title": "Stay Coherent — One Thread Per Answer",
+          "body": "Jumping between multiple stories or topics in one answer is the most common coherence failure. Decide your one story before you start, then commit to it completely from start to finish."
+        },
+        {
+          "title": "Anchor Technical Claims to Impact",
+          "body": "Listing technologies you used is not impressive. Explaining why you chose them, what trade-offs you made, and what impact the decision had — that is what separates senior candidates from junior ones."
+        }
+      ]
+    },
+    "mindset": {
+      "label": "Mindset & Preparation",
+      "icon": "🧠",
+      "tips": [
+        {
+          "title": "Prepare 5 Core Stories",
+          "body": "You can answer almost any behavioral question with 5 well-prepared stories: a leadership moment, a failure, a conflict, a technical challenge, and a high-impact win. Prepare these deeply and adapt them to each question."
+        },
+        {
+          "title": "Research the Company Before the Interview",
+          "body": "Know their product, recent news, tech stack, and the team you are joining. Reference specific things — 'I saw your blog post on your migration to microservices' shows genuine interest and preparation."
+        },
+        {
+          "title": "Nervousness Is Energy — Use It",
+          "body": "Physical symptoms of nerves (fast heartbeat, shallow breath) are identical to excitement. Reframe: 'I am excited about this opportunity' rather than 'I am nervous'. It changes your delivery measurably."
+        },
+        {
+          "title": "Silence Is Allowed",
+          "body": "Saying 'Let me take a moment to think about that' and pausing for 3-5 seconds is professional and impressive. It is far better than filling silence with fillers. Interviewers respect considered answers."
+        },
+        {
+          "title": "Ask One Strong Closing Question",
+          "body": "When asked if you have questions, never say no. The best question is specific to the role: 'What would success look like in the first 90 days?' or 'What is the biggest challenge the team is currently facing?'"
+        }
+      ]
+    }
+  }
+}

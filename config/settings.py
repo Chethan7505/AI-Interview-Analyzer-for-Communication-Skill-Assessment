@@ -17,7 +17,8 @@ import os
 
 # Resolves correctly regardless of where the project folder lives on disk.
 # dirname(dirname(abspath(settings.py))) = project root
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from pathlib import Path
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 OUTPUT_DIR       = os.path.join(BASE_DIR, "output")
 AUDIO_OUTPUT_DIR = os.path.join(OUTPUT_DIR, "audio")
@@ -261,4 +262,94 @@ SCORING_WEIGHTS = {
     "audio": 0.30,
     "nlp":   0.35,
     "video": 0.35,
+}
+"""
+config/settings.py — ADD THE FOLLOWING BLOCK TO YOUR EXISTING FILE
+===================================================================
+
+Paste this entire block at the END of your current config/settings.py.
+Do NOT replace existing content — only append.
+
+If OUTPUT_DIRS already has partial entries, replace the whole dict with this one.
+"""
+
+# ============================================================================
+# SECTION 4 — SCORING ENGINE (Phase 4)
+# ============================================================================
+
+# ── Top-level dimension weights ──────────────────────────────────────────────
+# These must sum to 1.0.
+# Justification:
+#   NLP + Video weighted equally at 0.35 — content quality AND non-verbal matter
+#   equally in real interviews. Audio at 0.30 — delivery is important but
+#   interviewers forgive minor pace issues more than content failures.
+SCORING_WEIGHTS = {
+    "audio": 0.30,
+    "nlp":   0.35,
+    "video": 0.35,
+}
+
+# ── Audio sub-weights (must sum to 1.0) ──────────────────────────────────────
+# speech_rate (0.30): pace is the most immediately noticeable audio trait
+# pause_quality (0.25): long pauses are a strong hesitation signal
+# filler_control (0.25): fillers are the classic "nervous speaker" tell
+# pitch_variation (0.20): expressiveness matters but is harder to control
+AUDIO_SUB_WEIGHTS = {
+    "speech_rate":    0.30,
+    "pause_quality":  0.25,
+    "filler_control": 0.25,
+    "pitch_variation":0.20,
+}
+
+# ── NLP sub-weights (must sum to 1.0) ────────────────────────────────────────
+# coherence (0.30): staying on-topic is the strongest content signal
+# content_quality (0.25): depth/examples — what interviewers score hardest
+# grammar (0.25): errors undermine credibility
+# vocabulary (0.20): richness is a plus but not the primary criterion
+NLP_SUB_WEIGHTS = {
+    "grammar":         0.25,
+    "vocabulary":      0.20,
+    "coherence":       0.30,
+    "content_quality": 0.25,
+}
+
+# ── Video sub-weights (must sum to 1.0) ──────────────────────────────────────
+# head_pose (0.25): attentiveness signal — most consistent video metric
+# gaze_direction (0.20): camera contact proxy
+# expression_stability (0.15): composure signal
+# face_presence (0.15): basic prerequisite
+# blink_naturalness (0.15): physiological proxy (lower weight — it's a proxy)
+# nod_naturalness (0.10): lowest weight — highly variable, proxy only
+VIDEO_SUB_WEIGHTS = {
+    "face_presence":        0.15,
+    "head_pose":            0.25,
+    "gaze_direction":       0.20,
+    "blink_naturalness":    0.15,
+    "nod_naturalness":      0.10,
+    "expression_stability": 0.15,
+}
+
+# ── Output directories ────────────────────────────────────────────────────────
+# BASE_DIR is already defined earlier in your settings.py.
+# If not, add: BASE_DIR = Path(__file__).resolve().parent.parent
+OUTPUT_DIRS = {
+    "audio": str(BASE_DIR / "output" / "audio"),
+    "nlp":   str(BASE_DIR / "output" / "nlp"),
+    "video": str(BASE_DIR / "output" / "video"),
+    "final": str(BASE_DIR / "output" / "final"),
+}
+
+# ── Session quality gates ─────────────────────────────────────────────────────
+# Answer is rejected for scoring if it fails these minimums.
+# These are enforced in the future job-queue layer (Phase 5/6).
+QUALITY_GATE = {
+    "min_audio_duration_seconds": 15,   # < 15s = too short to analyse
+    "min_face_presence_pct":      70.0, # face must be visible 70%+ of frames
+    "min_word_count":             20,   # transcription too sparse
+}
+
+# ── Answer time limits (for UI — not enforced in scoring engine) ───────────────
+ANSWER_TIME_LIMITS = {
+    "behavioral_seconds":  120,  # 2 minutes
+    "technical_seconds":   180,  # 3 minutes
 }

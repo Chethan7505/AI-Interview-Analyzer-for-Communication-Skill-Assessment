@@ -1,0 +1,249 @@
+{
+  "meta": {
+    "total": 30,
+    "types": ["behavioral", "technical", "HR"],
+    "note": "Each question can have multiple types. Skills are used for JD keyword matching in rule-based fallback."
+  },
+  "questions": [
+    {
+      "id": "Q_BH_001",
+      "question": "Tell me about yourself and what drew you to apply for this role.",
+      "types": ["behavioral", "HR"],
+      "skills": ["communication", "self-awareness", "motivation"],
+      "time_limit_seconds": 120,
+      "difficulty": "easy"
+    },
+    {
+      "id": "Q_BH_002",
+      "question": "Describe a time you faced a significant challenge at work or in a project. What was the situation, and how did you resolve it?",
+      "types": ["behavioral", "HR"],
+      "skills": ["problem solving", "resilience", "critical thinking"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_001",
+      "question": "Walk me through a technically complex project you have worked on. What was your role, what decisions did you make, and what was the outcome?",
+      "types": ["behavioral", "technical"],
+      "skills": ["system design", "leadership", "engineering", "architecture"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_BT_002",
+      "question": "Describe a time you had to learn a new technology or tool quickly under a deadline. How did you approach it?",
+      "types": ["behavioral", "technical"],
+      "skills": ["learning agility", "adaptability", "software", "engineering"],
+      "time_limit_seconds": 120,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BH_003",
+      "question": "Tell me about a time you disagreed with a team member or manager. How did you handle it, and what was the result?",
+      "types": ["behavioral", "HR"],
+      "skills": ["conflict resolution", "communication", "teamwork"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_TH_001",
+      "question": "How do you ensure the quality of your work when working under tight deadlines? Give a specific example.",
+      "types": ["technical", "HR"],
+      "skills": ["quality assurance", "time management", "testing", "software"],
+      "time_limit_seconds": 120,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_003",
+      "question": "Describe a situation where you identified a performance bottleneck in a system or process. What steps did you take to resolve it?",
+      "types": ["behavioral", "technical"],
+      "skills": ["optimization", "performance", "debugging", "backend", "systems"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_BH_004",
+      "question": "What is your greatest professional strength and how have you applied it in a real work situation?",
+      "types": ["behavioral", "HR"],
+      "skills": ["self-awareness", "communication", "leadership"],
+      "time_limit_seconds": 120,
+      "difficulty": "easy"
+    },
+    {
+      "id": "Q_BH_005",
+      "question": "Describe a project where you had to collaborate with people from different teams or backgrounds. What challenges came up and how did you manage them?",
+      "types": ["behavioral", "HR"],
+      "skills": ["teamwork", "collaboration", "communication", "cross-functional"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_004",
+      "question": "How do you approach debugging a problem you have never seen before? Walk me through your process with a real example.",
+      "types": ["behavioral", "technical"],
+      "skills": ["debugging", "problem solving", "software", "engineering", "systematic thinking"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_TH_002",
+      "question": "How do you prioritise tasks when you have multiple high-priority items competing for your attention? Give an example.",
+      "types": ["technical", "HR"],
+      "skills": ["prioritization", "time management", "project management", "agile"],
+      "time_limit_seconds": 120,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BH_006",
+      "question": "Tell me about a time you failed or made a significant mistake. What happened, what did you learn, and how did you course-correct?",
+      "types": ["behavioral", "HR"],
+      "skills": ["accountability", "growth mindset", "resilience", "self-awareness"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_005",
+      "question": "Explain a time when you had to make an important technical decision with incomplete information. What was your reasoning process?",
+      "types": ["behavioral", "technical"],
+      "skills": ["decision making", "engineering", "architecture", "risk management"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_BH_007",
+      "question": "Where do you see yourself in 3 years, and how does this role fit into that vision?",
+      "types": ["behavioral", "HR"],
+      "skills": ["career planning", "motivation", "self-awareness"],
+      "time_limit_seconds": 120,
+      "difficulty": "easy"
+    },
+    {
+      "id": "Q_BT_006",
+      "question": "Describe a time you improved an existing system, codebase, or process. What was broken, what did you change, and what was the measurable impact?",
+      "types": ["behavioral", "technical"],
+      "skills": ["refactoring", "optimization", "software", "engineering", "impact measurement"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_TH_003",
+      "question": "How do you stay current with developments in your field? Give examples of things you have learned recently and how you applied them.",
+      "types": ["technical", "HR"],
+      "skills": ["learning", "adaptability", "curiosity", "software", "engineering"],
+      "time_limit_seconds": 120,
+      "difficulty": "easy"
+    },
+    {
+      "id": "Q_BH_008",
+      "question": "Tell me about a time you took initiative on a project or idea that was not assigned to you. What drove you, and what was the outcome?",
+      "types": ["behavioral", "HR"],
+      "skills": ["initiative", "leadership", "ownership", "proactivity"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_007",
+      "question": "How do you approach designing a system or feature from scratch? Walk me through your thought process using a recent example.",
+      "types": ["behavioral", "technical"],
+      "skills": ["system design", "architecture", "software", "engineering", "planning"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_BH_009",
+      "question": "Describe your ideal working environment and how you adapt when the actual environment differs from that.",
+      "types": ["behavioral", "HR"],
+      "skills": ["adaptability", "self-awareness", "communication", "culture fit"],
+      "time_limit_seconds": 120,
+      "difficulty": "easy"
+    },
+    {
+      "id": "Q_BT_008",
+      "question": "Tell me about a time you had to explain a complex technical concept to a non-technical stakeholder. How did you approach it and was it successful?",
+      "types": ["behavioral", "technical"],
+      "skills": ["communication", "technical communication", "stakeholder management", "simplification"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BH_010",
+      "question": "What motivates you to do your best work, and how do you maintain that motivation during repetitive or less exciting tasks?",
+      "types": ["behavioral", "HR"],
+      "skills": ["motivation", "self-management", "consistency", "work ethic"],
+      "time_limit_seconds": 120,
+      "difficulty": "easy"
+    },
+    {
+      "id": "Q_BT_009",
+      "question": "Describe a time you identified a security vulnerability or reliability risk in a product. How did you handle it?",
+      "types": ["behavioral", "technical"],
+      "skills": ["security", "reliability", "engineering", "risk management", "backend"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_TH_004",
+      "question": "How do you give and receive feedback? Describe a specific instance where feedback — given or received — changed the outcome of a project.",
+      "types": ["technical", "HR"],
+      "skills": ["feedback", "communication", "collaboration", "code review", "growth mindset"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_010",
+      "question": "Walk me through how you would approach testing a critical feature before releasing it to production.",
+      "types": ["behavioral", "technical"],
+      "skills": ["testing", "QA", "software", "engineering", "reliability", "CI/CD"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_BH_011",
+      "question": "Describe a time when you had to manage stakeholder expectations that were misaligned with technical reality. How did you handle it?",
+      "types": ["behavioral", "HR"],
+      "skills": ["stakeholder management", "communication", "negotiation", "expectation setting"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_011",
+      "question": "How have you used data or metrics to drive a technical or product decision? Walk me through a concrete example.",
+      "types": ["behavioral", "technical"],
+      "skills": ["data analysis", "metrics", "decision making", "analytics", "SQL", "machine learning"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_BH_012",
+      "question": "Tell me about a time you worked with a difficult team member. What made the collaboration difficult, and how did you navigate it?",
+      "types": ["behavioral", "HR"],
+      "skills": ["interpersonal skills", "conflict resolution", "empathy", "teamwork"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BT_012",
+      "question": "Describe a time you had to scale a system or process to handle significantly more load than originally anticipated.",
+      "types": ["behavioral", "technical"],
+      "skills": ["scalability", "backend", "infrastructure", "cloud", "architecture", "DevOps"],
+      "time_limit_seconds": 180,
+      "difficulty": "hard"
+    },
+    {
+      "id": "Q_TH_005",
+      "question": "How do you approach estimating the effort and timeline for a new project or feature? What has gone wrong with your estimates before?",
+      "types": ["technical", "HR"],
+      "skills": ["estimation", "planning", "project management", "agile", "scrum"],
+      "time_limit_seconds": 180,
+      "difficulty": "medium"
+    },
+    {
+      "id": "Q_BH_013",
+      "question": "Why are you leaving your current role, and what specifically about this company and position made you apply?",
+      "types": ["behavioral", "HR"],
+      "skills": ["motivation", "career planning", "research", "culture fit"],
+      "time_limit_seconds": 120,
+      "difficulty": "easy"
+    }
+  ]
+}
