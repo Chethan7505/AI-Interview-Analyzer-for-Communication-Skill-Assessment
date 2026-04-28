@@ -54,29 +54,43 @@ NUM_QUESTIONS  = 5
 # PROMPT BUILDER
 # ============================================================================
 
-def _build_prompt(jd_text: str, cv_text: str) -> str:
+def _build_prompt(
+    jd_text: str,
+    cv_text: str,
+    difficulty: str = "mix",
+    question_types: list = None,
+) -> str:
+    """Build the question generation prompt with difficulty and type hints."""
+
+    difficulty_map = {
+        "easy":   "Make questions straightforward with a clear expected structure.",
+        "medium": "Use real-world scenarios requiring specific examples.",
+        "hard":   "Use high-pressure, technically demanding questions.",
+        "mix":    "Vary difficulty: 1 easy, 2 medium, 2 hard.",
+    }
+    difficulty_instruction = difficulty_map.get(difficulty, difficulty_map["mix"])
+
+    if question_types:
+        type_instruction = (
+            f"Focus primarily on these question types: {', '.join(question_types)}. "
+            f"Each question must still be a hybrid of at least 2 types."
+        )
+    else:
+        type_instruction = "Use a balanced mix of behavioral, technical, and HR questions."
+
     return f"""You are an experienced technical interviewer.
 
 Given the job description and candidate CV below, generate exactly {NUM_QUESTIONS} interview questions.
 
-difficulty_instruction = {
-    "easy":   "Make questions straightforward with clear expected structure.",
-    "medium": "Use real-world scenarios requiring specific examples.",
-    "hard":   "Use high-pressure, technically demanding questions.",
-    "mix":    "Vary difficulty: 1 easy, 2 medium, 2 hard.",
-}.get(difficulty, "")
-
-type_instruction = (
-    f"Focus primarily on these question types: {', '.join(question_types)}."
-    if question_types else "Use a balanced mix of behavioral, technical, and HR questions."
-)
+Difficulty instruction: {difficulty_instruction}
+Type instruction: {type_instruction}
 
 Rules:
 - Each question must be a hybrid of at least 2 types from: behavioral, technical, HR
-- Questions must directly reference skills, technologies, or experiences from BOTH the JD and CV
-- Vary difficulty: 2 easy, 2 medium, 1 hard
+- Questions must directly reference skills, technologies, or experiences from the JD and CV
 - Each question should be answerable in 90-180 seconds
-- Do NOT ask generic questions — every question must be specific to THIS candidate and THIS role
+- Do NOT ask generic questions — make them specific to this candidate and role
+- For each question, also provide 3-5 keywords that a strong answer MUST contain
 
 JOB DESCRIPTION (first 1500 chars):
 {jd_text[:1500]}
@@ -93,7 +107,8 @@ Format:
     "types": ["behavioral", "technical"],
     "focus_skill": "<primary skill this tests>",
     "time_limit_seconds": 120,
-    "difficulty": "easy"
+    "difficulty": "easy",
+    "answer_keywords": ["keyword1", "keyword2", "keyword3"]
   }},
   ... (exactly {NUM_QUESTIONS} items)
 ]"""
@@ -136,7 +151,10 @@ def _parse_questions(raw: str, source: str) -> list:
 # GROQ CLIENT
 # ============================================================================
 
-def _generate_groq(jd_text: str, cv_text: str) -> list:
+def _generate_groq(
+    jd_text: str, cv_text: str,
+    difficulty: str = "mix", question_types: list = None
+) -> list:
     import requests
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
@@ -147,8 +165,10 @@ def _generate_groq(jd_text: str, cv_text: str) -> list:
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
             "model":       "llama-3.3-70b-versatile",
-            "messages":    [{"role": "user", "content": _build_prompt(jd_text, cv_text)}],
-            "max_tokens":  1200,
+            "messages":    [{"role": "user", "content": _build_prompt(
+                jd_text, cv_text, difficulty, question_types
+            )}],
+            "max_tokens":  1400,
             "temperature": 0.6,
         },
         timeout=45,
@@ -158,11 +178,10 @@ def _generate_groq(jd_text: str, cv_text: str) -> list:
     return _parse_questions(content, "groq")
 
 
-# ============================================================================
-# GEMINI CLIENT
-# ============================================================================
-
-def _generate_gemini(jd_text: str, cv_text: str) -> list:
+def _generate_gemini(
+    jd_text: str, cv_text: str,
+    difficulty: str = "mix", question_types: list = None
+) -> list:
     import requests
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -174,8 +193,10 @@ def _generate_gemini(jd_text: str, cv_text: str) -> list:
     resp = requests.post(
         url,
         json={
-            "contents": [{"parts": [{"text": _build_prompt(jd_text, cv_text)}]}],
-            "generationConfig": {"temperature": 0.6, "maxOutputTokens": 1200},
+            "contents": [{"parts": [{"text": _build_prompt(
+                jd_text, cv_text, difficulty, question_types
+            )}]}],
+            "generationConfig": {"temperature": 0.6, "maxOutputTokens": 1400},
         },
         timeout=45,
     )
@@ -184,59 +205,95 @@ def _generate_gemini(jd_text: str, cv_text: str) -> list:
     return _parse_questions(content, "gemini")
 
 
-# ============================================================================
-# RULE-BASED SELECTOR
-# ============================================================================
+def _parse_questions(raw: str, source: str) -> list:
+    """Parse and validate the model's JSON response."""
+    cleaned = re.sub(r"```(?:json)?\s*|\s*```", "", raw).strip()
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\[.*\]", cleaned, re.DOTALL)
+        if match:
+            data = json.loads(match.group())
+        else:
+            raise ValueError(f"Could not parse JSON from response: {raw[:200]}")
+
+    if not isinstance(data, list):
+        raise ValueError("Response is not a JSON array")
+
+    questions = []
+    for i, item in enumerate(data[:NUM_QUESTIONS]):
+        questions.append({
+            "id":                 item.get("id", f"Q{i+1}"),
+            "question":           item.get("question", ""),
+            "types":              item.get("types", ["behavioral"]),
+            "focus_skill":        item.get("focus_skill", "general"),
+            "time_limit_seconds": int(item.get("time_limit_seconds", 150)),
+            "difficulty":         item.get("difficulty", "medium"),
+            "answer_keywords":    item.get("answer_keywords", []),  # NEW
+            "source":             source,
+        })
+
+    if len(questions) < NUM_QUESTIONS:
+        raise ValueError(f"Only {len(questions)} questions returned, need {NUM_QUESTIONS}")
+
+    return questions
+
 
 def _generate_rule_based(jd_text: str, cv_text: str) -> list:
-    """
-    Keyword-match questions from the bank against JD + CV text.
-    Always returns exactly NUM_QUESTIONS questions.
-    Source: rule_based.
-    """
-    if not QUESTIONS_JSON.exists():
-        raise FileNotFoundError(f"Question bank not found: {QUESTIONS_JSON}")
+    """Rule-based question selector using keyword matching from config/questions.json."""
+    questions = []
+    
+    try:
+        with open(QUESTIONS_JSON, "r", encoding="utf-8") as f:
+            config_questions = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        logger.warning(f"Could not load {QUESTIONS_JSON}")
+        config_questions = []
+    
+    if not config_questions:
+        # Fallback: return minimal questions
+        return [{
+            "id": "Q1",
+            "question": "Tell us about your experience with the technologies mentioned in the job description.",
+            "types": ["behavioral", "technical"],
+            "focus_skill": "general",
+            "time_limit_seconds": 180,
+            "difficulty": "medium",
+            "source": "rule_based",
+        }]
+    
+    # Extract keywords from JD and CV
+    jd_lower = jd_text.lower()
+    cv_lower = cv_text.lower()
+    
+    # Score and select top questions based on keyword matches
+    scored = []
+    for q in config_questions:
+        score = 0
+        keywords = q.get("keywords", [])
+        for kw in keywords:
+            if kw.lower() in jd_lower:
+                score += 2
+            if kw.lower() in cv_lower:
+                score += 1
+        scored.append((score, q))
+    
+    # Sort by score (descending) and take top NUM_QUESTIONS
+    scored.sort(key=lambda x: x[0], reverse=True)
+    
+    for i, (score, q) in enumerate(scored[:NUM_QUESTIONS]):
+        questions.append({
+            "id": q.get("id", f"Q{i+1}"),
+            "question": q.get("question", ""),
+            "types": q.get("types", ["behavioral"]),
+            "focus_skill": q.get("focus_skill", "general"),
+            "time_limit_seconds": int(q.get("time_limit_seconds", 150)),
+            "difficulty": q.get("difficulty", "medium"),
+            "source": "rule_based",
+        })
+    
+    return questions
 
-    bank = json.loads(QUESTIONS_JSON.read_text(encoding="utf-8"))
-    all_q = bank["questions"]
-
-    combined_text = (jd_text + " " + cv_text).lower()
-
-    def _relevance(q: dict) -> float:
-        score = 0.0
-        for skill in q.get("skills", []):
-            if skill.lower() in combined_text:
-                score += 1.0
-        # Prefer hybrid questions (multiple types)
-        score += len(q.get("types", [])) * 0.3
-        return score
-
-    # Sort by relevance, pick top NUM_QUESTIONS
-    scored = sorted(all_q, key=_relevance, reverse=True)
-    selected = scored[:NUM_QUESTIONS]
-
-    # If bank has fewer than needed, pad with random picks
-    if len(selected) < NUM_QUESTIONS:
-        remaining = [q for q in all_q if q not in selected]
-        selected += remaining[:NUM_QUESTIONS - len(selected)]
-
-    return [
-        {
-            "id":                 f"Q{i+1}",
-            "question":           q["question"],
-            "types":              q.get("types", ["behavioral"]),
-            "focus_skill":        q["skills"][0] if q.get("skills") else "general",
-            "time_limit_seconds": q.get("time_limit_seconds", 150),
-            "difficulty":         q.get("difficulty", "medium"),
-            "source":             "rule_based",
-        }
-        for i, q in enumerate(selected[:NUM_QUESTIONS])
-    ]
-
-
-# ============================================================================
-# PUBLIC INTERFACE
-# ============================================================================
 
 def generate_questions(
     jd_text: str,
@@ -245,38 +302,26 @@ def generate_questions(
     difficulty: str = "mix",
     question_types: Optional[list] = None,
 ) -> list:
-    """
-    Generate NUM_QUESTIONS personalised interview questions.
-
-    Args:
-        jd_text:  extracted job description text
-        cv_text:  extracted CV/resume text
-        use_api:  override ENABLE_API_FALLBACK env var if provided
-
-    Returns:
-        list of question dicts, each with id, question, types, focus_skill,
-        time_limit_seconds, difficulty, source
-    """
     if use_api is None:
         use_api = os.getenv("ENABLE_API_FALLBACK", "true").lower() == "true"
 
     if use_api:
         try:
-            questions = _generate_groq(jd_text, cv_text)
-            logger.info(f"Questions generated via Groq ✓ ({len(questions)} questions)")
+            questions = _generate_groq(jd_text, cv_text, difficulty, question_types)
+            logger.info(f"Questions generated via Groq ✓")
             return questions
         except Exception as e:
             safe = str(e).replace(os.getenv("GROQ_API_KEY", ""), "***")
             logger.warning(f"Groq failed: {safe}")
 
         try:
-            questions = _generate_gemini(jd_text, cv_text)
-            logger.info(f"Questions generated via Gemini ✓ ({len(questions)} questions)")
+            questions = _generate_gemini(jd_text, cv_text, difficulty, question_types)
+            logger.info(f"Questions generated via Gemini ✓")
             return questions
         except Exception as e:
             safe = str(e).replace(os.getenv("GEMINI_API_KEY", ""), "***")
             logger.warning(f"Gemini failed: {safe}")
 
     questions = _generate_rule_based(jd_text, cv_text)
-    logger.info(f"Questions generated via rule-based selector ({len(questions)} questions)")
+    logger.info(f"Questions generated via rule-based selector")
     return questions

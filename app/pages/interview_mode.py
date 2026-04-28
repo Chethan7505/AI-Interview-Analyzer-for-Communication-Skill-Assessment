@@ -47,8 +47,6 @@ def _init_state():
         "iv_stage":          "setup",
         "iv_session_id":     None,
         "iv_candidate_name": "",
-        "iv_difficulty":     "mix",
-        "iv_q_types":        [],
         "iv_jd_text":        "",
         "iv_cv_text":        "",
         "iv_questions":      [],
@@ -58,6 +56,9 @@ def _init_state():
         "iv_results":        {},
         "iv_session_dir":    None,
         "iv_session_report": None,
+        # Store derived values (not widget keys)
+        "iv_difficulty_val": "mix",
+        "iv_q_types_val":    [],
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -92,35 +93,35 @@ def _render_setup():
 
     st.divider()
 
-    # ── Difficulty level (compulsory) ────────────────────────────────────
+    # ── Difficulty (widget key differs from storage key) ──────────────────
     st.markdown("#### Interview Difficulty")
-    difficulty = st.radio(
+    difficulty_widget = st.radio(
         "Select difficulty level",
         options=["Foundational", "Professional", "Advanced", "Comprehensive Mix"],
         index=3,
         horizontal=True,
         help=(
-            "Foundational: straightforward questions with clear structure.\n"
+            "Foundational: straightforward with clear structure.\n"
             "Professional: moderate depth, real-world scenarios.\n"
             "Advanced: high-pressure, technically demanding.\n"
             "Comprehensive Mix: balanced blend across all levels."
         ),
-        key="iv_difficulty",
+        key="iv_difficulty_widget",   # widget key — never written to manually
     )
 
     # ── Question type (optional) ─────────────────────────────────────────
     st.markdown("#### Question Focus  *(optional)*")
-    q_types = st.multiselect(
+    q_types_widget = st.multiselect(
         "Preferred question categories",
         options=["Behavioural", "Technical", "HR & Culture Fit"],
         default=[],
         placeholder="Leave blank for a balanced mix of all types",
-        key="iv_q_types",
+        key="iv_q_types_widget",      # widget key — never written to manually
     )
 
     st.divider()
 
-    # ── JD + CV + Keywords (all optional) ────────────────────────────────
+    # ── JD + CV + Keywords ────────────────────────────────────────────────
     st.markdown("#### Context Inputs  *(all optional — more context = better questions)*")
 
     tab_jd, tab_cv, tab_kw = st.tabs(
@@ -145,8 +146,7 @@ def _render_setup():
                                    placeholder="Software Engineer — We are looking for...",
                                    key="jd_paste")
             if jd_raw.strip():
-                jd_text, warn = extract_from_text(jd_raw)
-                if warn: st.caption(f"⚠️ {warn}")
+                jd_text, _ = extract_from_text(jd_raw)
 
     with tab_cv:
         cv_input_type = st.radio("Input method", ["Upload file", "Paste text"],
@@ -166,65 +166,67 @@ def _render_setup():
                                    placeholder="John Doe | Software Engineer\n...",
                                    key="cv_paste")
             if cv_raw.strip():
-                cv_text, warn = extract_from_text(cv_raw)
-                if warn: st.caption(f"⚠️ {warn}")
+                cv_text, _ = extract_from_text(cv_raw)
 
     with tab_kw:
-        st.caption(
-            "List the technologies, tools, or topics you want the interview to focus on. "
-            "Used when JD or CV are not provided."
-        )
+        st.caption("List technologies or topics to focus the questions on.")
         keywords_raw = st.text_area(
             "Keywords / Tech Stack",
             height=120,
-            placeholder="Python, FastAPI, PostgreSQL, Docker, REST APIs, Machine Learning...",
+            placeholder="Python, FastAPI, PostgreSQL, Docker, Machine Learning...",
             key="iv_keywords",
         )
         keywords = [k.strip() for k in keywords_raw.replace(",", "\n").splitlines()
                     if k.strip()] if keywords_raw else []
         if keywords:
-            st.success(f"✓ {len(keywords)} keywords captured: {', '.join(keywords[:5])}" +
-                       (f" +{len(keywords)-5} more" if len(keywords) > 5 else ""))
+            st.success(
+                f"✓ {len(keywords)} keywords: {', '.join(keywords[:5])}"
+                + (f" +{len(keywords)-5} more" if len(keywords) > 5 else "")
+            )
 
     st.divider()
 
-    # ── Submit ────────────────────────────────────────────────────────────
     name_ok = len(candidate_name.strip()) >= 2
     if not name_ok:
         st.info("Enter your name above to continue.")
 
     if st.button("✅ Prepare My Interview", type="primary", disabled=not name_ok):
-        # Build keyword-enriched context even without JD/CV
-        keyword_context = (
-            f"Key skills and technologies to focus on: {', '.join(keywords)}"
-            if keywords else ""
-        )
-        jd_final = jd_text or keyword_context or "General software engineering role"
-        cv_final = cv_text or keyword_context or "Candidate with software engineering background"
-
         difficulty_map = {
-            "Foundational":        "easy",
-            "Professional":        "medium",
-            "Advanced":            "hard",
-            "Comprehensive Mix":   "mix",
+            "Foundational":      "easy",
+            "Professional":      "medium",
+            "Advanced":          "hard",
+            "Comprehensive Mix": "mix",
         }
         type_map = {
             "Behavioural":      "behavioral",
             "Technical":        "technical",
             "HR & Culture Fit": "HR",
         }
-        selected_types = [type_map[t] for t in q_types] if q_types else []
 
+        # Read from widget keys (never write back to them)
+        selected_difficulty = difficulty_map[difficulty_widget]
+        selected_types      = [type_map[t] for t in q_types_widget]
+
+        keyword_context = (
+            f"Key skills and technologies: {', '.join(keywords)}" if keywords else ""
+        )
+        jd_final = jd_text or keyword_context or "General software engineering role"
+        cv_final = cv_text or keyword_context or "Candidate with software engineering background"
+
+        # Store to non-widget keys
         st.session_state["iv_candidate_name"] = candidate_name.strip()
-        st.session_state["iv_difficulty"]     = difficulty_map[difficulty]
-        st.session_state["iv_q_types"]        = selected_types
+        st.session_state["iv_difficulty_val"] = selected_difficulty
+        st.session_state["iv_q_types_val"]    = selected_types
         st.session_state["iv_jd_text"]        = jd_final
         st.session_state["iv_cv_text"]        = cv_final
 
-        # Generate questions in background while showing countdown
         with st.spinner("Preparing your personalised questions..."):
             try:
-                questions = generate_questions(jd_final, cv_final)
+                questions = generate_questions(
+                    jd_final, cv_final,
+                    difficulty=selected_difficulty,
+                    question_types=selected_types or None,
+                )
                 st.session_state["iv_questions"]   = questions
                 st.session_state["iv_session_id"]  = str(uuid.uuid4())[:8]
                 st.session_state["iv_session_dir"] = str(
@@ -246,7 +248,7 @@ def _render_ready():
     st.markdown(f"## ✅ Ready, {name}")
     st.markdown(
         f"Your **{len(st.session_state['iv_questions'])} interview questions** "
-        f"have been prepared. You will see each question one at a time — "
+        f"have been prepared. Each question is revealed one at a time — "
         f"questions are not shown in advance."
     )
 
@@ -258,9 +260,11 @@ def _render_ready():
     }
     st.info(f"Question source: {source_labels.get(source, source)}")
 
-    diff_labels = {"easy":"Foundational","medium":"Professional",
-                   "hard":"Advanced","mix":"Comprehensive Mix"}
-    diff = st.session_state.get("iv_difficulty", "mix")
+    diff_labels = {
+        "easy": "Foundational", "medium": "Professional",
+        "hard": "Advanced",     "mix":    "Comprehensive Mix",
+    }
+    diff = st.session_state.get("iv_difficulty_val", "mix")
     st.markdown(f"**Difficulty:** {diff_labels.get(diff, diff)}")
 
     col1, col2 = st.columns(2)
@@ -411,7 +415,7 @@ def _render_processing():
     pq       = get_queue()
     job_ids  = st.session_state["iv_job_ids"]
     questions= st.session_state["iv_questions"]
-
+    
     if not job_ids:
         st.error("No jobs found. Something went wrong — please restart.")
         if st.button("Restart"):
@@ -442,6 +446,13 @@ def _render_processing():
                 q_idx = int(qid[1:]) - 1
                 q     = questions[q_idx]
                 q_out = Path(st.session_state["iv_session_dir"]) / qid
+                result["_question_keywords"] = q.get("answer_keywords", [])
+    # Also attach transcript from NLP results JSON
+                nlp_json = q_out / "nlp" / "nlp_results.json"
+                if nlp_json.exists():
+                    import json
+                    nlp_data = json.loads(nlp_json.read_text(encoding="utf-8"))
+                    result["_transcript"] = nlp_data.get("clean_transcript", "")
                 result["_paths"] = {
                     "audio_png": str(q_out / "audio" / "audio_dashboard.png"),
                     "nlp_png":   str(q_out / "nlp"   / "nlp_dashboard.png"),

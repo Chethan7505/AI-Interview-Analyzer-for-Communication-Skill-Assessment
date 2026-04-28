@@ -33,11 +33,103 @@ def render() -> None:
         "language, and video — then generate a full score report."
     )
 
-    # ── File uploader ─────────────────────────────────────────────────────────
+    # ── Init upload state ────────────────────────────────────────────────────
+    if "upload_state" not in st.session_state:
+        st.session_state["upload_state"] = "idle"  # idle | running | done | error
+    if "upload_result" not in st.session_state:
+        st.session_state["upload_result"] = None
+    if "upload_error" not in st.session_state:
+        st.session_state["upload_error"] = None
+
+    state = st.session_state["upload_state"]
+
+    # ── If done or error — show result, offer reset ──────────────────────────
+    if state == "done" and st.session_state["upload_result"]:
+        result = st.session_state["upload_result"]
+        st.success("✅ Analysis complete!")
+        st.markdown("---")
+        st.markdown(f"## 📊 Results")
+        render_question_scorecard(result)
+        if st.button("🔄 Analyse Another Video"):
+            st.session_state["upload_state"]  = "idle"
+            st.session_state["upload_result"] = None
+            st.rerun()
+        return
+
+    if state == "error":
+        st.error(f"Analysis failed: {st.session_state['upload_error']}")
+        if st.button("🔄 Try Again"):
+            st.session_state["upload_state"] = "idle"
+            st.session_state["upload_error"] = None
+            st.rerun()
+        return
+
+    # ── If running — show progress (polling loop) ─────────────────────────────
+    if state == "running":
+        tips     = _load_tips()
+        start_t  = st.session_state.get("upload_start_time", time.time())
+        result_h = st.session_state["upload_thread_result"]
+
+        progress_bar = st.progress(0)
+        tip_box      = st.empty()
+        phase_labels = [
+            "🎵 Transcribing audio (Whisper)...",
+            "📝 Analysing language and grammar...",
+            "📷 Analysing video and body language...",
+            "🧮 Computing final scores...",
+        ]
+        phase_thresholds = [0, 160, 185, 205]
+
+        while not result_h["done"]:
+            elapsed  = time.time() - start_t
+            pct      = min(int((elapsed / 220) * 95), 95)
+            phase    = phase_labels[0]
+            for i, thresh in enumerate(phase_thresholds):
+                if elapsed >= thresh:
+                    phase = phase_labels[i]
+
+            progress_bar.progress(pct, text=phase)
+
+            tip_idx = int(elapsed / 9) % len(tips) if tips else 0
+            with tip_box.container():
+                st.markdown("##### 💡 While you wait...")
+                render_tip_card(tips[tip_idx])
+
+            time.sleep(2)
+            st.rerun()
+
+        # Thread finished — collect result
+        if result_h["error"]:
+            st.session_state["upload_state"] = "error"
+            st.session_state["upload_error"] = result_h["error"]
+        else:
+            result = result_h["result"]
+            qid    = st.session_state.get("upload_question_id", "Q1")
+            q_out  = Path(st.session_state["upload_session_out"]) / qid
+            result["_paths"] = {
+                "audio_png": str(q_out / "audio" / "audio_dashboard.png"),
+                "nlp_png":   str(q_out / "nlp"   / "nlp_dashboard.png"),
+                "video_png": str(q_out / "video" / "video_dashboard.png"),
+                "final_png": str(q_out / "final" / f"final_score_{qid}.png"),
+            }
+            st.session_state["upload_state"]  = "done"
+            st.session_state["upload_result"] = result
+
+        st.rerun()
+        return
+
+    # ── Idle — show upload form ───────────────────────────────────────────────
+    candidate_name = st.text_input(
+        "Your Name",
+        placeholder="e.g. Chethan Chirag",
+        key="upload_candidate_name",
+    )
+
     uploaded = st.file_uploader(
         "Upload interview video",
         type=["mp4", "webm", "mov", "avi"],
         help="Supported: MP4, WebM, MOV, AVI. Max recommended: 500MB.",
+        key="upload_file_widget",
     )
 
     if uploaded is None:
@@ -49,12 +141,14 @@ def render() -> None:
     question_id = st.text_input(
         "Question label (optional)",
         value="Q1",
-        help="Used to label the output files. E.g. Q1, Practice_1, Behavioral_Q2",
+        help="Used to label the output files.",
+        key="upload_question_id_input",
     )
 
     if not st.button("▶️ Run Full Analysis", type="primary"):
         return
 
+    # ── Save file to disk immediately — before any rerun ─────────────────────
     tmp_dir  = tempfile.mkdtemp(prefix="upload_")
     tmp_path = str(Path(tmp_dir) / uploaded.name)
     with open(tmp_path, "wb") as f:
@@ -64,7 +158,6 @@ def render() -> None:
         PROJECT_ROOT / "output" / "uploads" / f"upload_{int(time.time())}"
     )
 
-    # Run pipeline in background thread
     result_holder = {"result": None, "error": None, "done": False}
 
     def _run():
@@ -82,6 +175,14 @@ def render() -> None:
 
     t = threading.Thread(target=_run, daemon=True)
     t.start()
+
+    # Store everything in session state — survives reruns
+    st.session_state["upload_state"]         = "running"
+    st.session_state["upload_thread_result"] = result_holder
+    st.session_state["upload_start_time"]    = time.time()
+    st.session_state["upload_question_id"]   = question_id
+    st.session_state["upload_session_out"]   = session_out
+    st.rerun()
 
     # Poll with rotating tips
     tips      = _load_tips()
@@ -141,19 +242,6 @@ def render() -> None:
     st.markdown("---")
     st.markdown(f"## 📊 Results — {question_id}")
     render_question_scorecard(result)
-
-
-'''    except Exception as e:
-        progress.empty()
-        tips_ph.empty()
-        st.error(f"Analysis failed: {e}")
-        st.exception(e)
-    finally:
-        # Clean up temp video (keep output JSONs and PNGs)
-        try:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        except Exception:
-            pass'''
 
 
 def _render_upload_guide() -> None:

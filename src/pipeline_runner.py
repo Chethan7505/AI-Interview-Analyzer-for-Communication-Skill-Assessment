@@ -42,6 +42,7 @@ Expected pipeline class signatures (from Phase 1-3 implementation):
 import sys
 import os
 from pathlib import Path
+from unittest import result
 
 # Ensure project root is in path regardless of where this is called from
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -156,6 +157,9 @@ def run_full_pipeline(
         )
         result = engine.run()
         logger.info(f"[{question_id}] Phase 4 (Scoring) ✓ → {result['final_score']}/100")
+        # After engine.run() returns result:
+        result["_question_keywords"] = []  # will be set by caller
+        result["_transcript"] = ""         # will be set by caller
         return result
     except Exception as e:
         raise RuntimeError(f"[{question_id}] Scoring engine failed: {e}") from e
