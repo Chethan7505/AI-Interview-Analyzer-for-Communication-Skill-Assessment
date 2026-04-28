@@ -287,9 +287,9 @@ _RECORDER_HTML = """
 </div>
 
 <script>
-  const SERVER_PORT  = {port};
-  const QUESTION_ID  = "{question_id}";
-  const TIME_LIMIT_S = {time_limit};
+  const SERVER_PORT  = __PORT__;
+  const QUESTION_ID  = "__QID__";
+  const TIME_LIMIT_S = __TIMELIMIT__;
 
   let mediaRecorder, chunks = [], stream, timerInterval, elapsed = 0;
   const preview   = document.getElementById('preview');
@@ -325,7 +325,7 @@ _RECORDER_HTML = """
       elapsed++;
       const remaining = TIME_LIMIT_S - elapsed;
       timerEl.textContent = formatTime(elapsed) +
-        (remaining <= 30 ? ` (${remaining}s left)` : '');
+        (remaining <= 30 ? ` (${{remaining}}s left)` : '');
       if (elapsed >= TIME_LIMIT_S) stopRecording();
     }}, 1000);
   }}
@@ -394,18 +394,11 @@ def render_recorder(
     server_port: int,
     height: int = 480,
 ) -> None:
-    """
-    Render the HTML5 MediaRecorder component in Streamlit.
-
-    Args:
-        question_id:         e.g. "Q1" — used when POSTing to server
-        time_limit_seconds:  auto-stops recording at this duration
-        server_port:         RecordingServer port to POST to
-        height:              component height in pixels
-    """
-    html = _RECORDER_HTML.format(
-        port=server_port,
-        question_id=question_id,
-        time_limit=time_limit_seconds,
+    # Use replace() instead of .format() to avoid JS brace conflicts
+    html = (
+        _RECORDER_HTML
+        .replace("__PORT__", str(server_port))
+        .replace("__QID__", question_id)
+        .replace("__TIMELIMIT__", str(time_limit_seconds))
     )
     components.html(html, height=height, scrolling=False)

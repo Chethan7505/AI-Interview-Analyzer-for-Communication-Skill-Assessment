@@ -44,16 +44,20 @@ NUM_QUESTIONS = 5
 
 def _init_state():
     defaults = {
-        "iv_stage":       "setup",
-        "iv_session_id":  None,
-        "iv_jd_text":     "",
-        "iv_cv_text":     "",
-        "iv_questions":   [],
-        "iv_current_q":   0,
-        "iv_job_ids":     {},   # Q1 → job_id
-        "iv_recordings":  {},   # Q1 → video_path
-        "iv_results":     {},   # Q1 → result dict
-        "iv_session_dir": None,
+        "iv_stage":          "setup",
+        "iv_session_id":     None,
+        "iv_candidate_name": "",
+        "iv_difficulty":     "mix",
+        "iv_q_types":        [],
+        "iv_jd_text":        "",
+        "iv_cv_text":        "",
+        "iv_questions":      [],
+        "iv_current_q":      0,
+        "iv_job_ids":        {},
+        "iv_recordings":     {},
+        "iv_results":        {},
+        "iv_session_dir":    None,
+        "iv_session_report": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -77,103 +81,160 @@ def _q_id(idx: int) -> str:
 
 def _render_setup():
     st.markdown("## 🎯 Mock Interview Setup")
-    st.markdown(
-        "Paste or upload your **Job Description** and **CV/Resume**. "
-        "The system will generate 5 personalised interview questions tailored to this role."
+
+    # ── Candidate name ────────────────────────────────────────────────────
+    candidate_name = st.text_input(
+        "Your Name",
+        placeholder="e.g. Chethan Chirag",
+        help="Used to personalise your report.",
+        key="iv_candidate_name_input",
     )
 
-    tab_jd, tab_cv = st.tabs(["📋 Job Description", "📄 CV / Resume"])
+    st.divider()
+
+    # ── Difficulty level (compulsory) ────────────────────────────────────
+    st.markdown("#### Interview Difficulty")
+    difficulty = st.radio(
+        "Select difficulty level",
+        options=["Foundational", "Professional", "Advanced", "Comprehensive Mix"],
+        index=3,
+        horizontal=True,
+        help=(
+            "Foundational: straightforward questions with clear structure.\n"
+            "Professional: moderate depth, real-world scenarios.\n"
+            "Advanced: high-pressure, technically demanding.\n"
+            "Comprehensive Mix: balanced blend across all levels."
+        ),
+        key="iv_difficulty",
+    )
+
+    # ── Question type (optional) ─────────────────────────────────────────
+    st.markdown("#### Question Focus  *(optional)*")
+    q_types = st.multiselect(
+        "Preferred question categories",
+        options=["Behavioural", "Technical", "HR & Culture Fit"],
+        default=[],
+        placeholder="Leave blank for a balanced mix of all types",
+        key="iv_q_types",
+    )
+
+    st.divider()
+
+    # ── JD + CV + Keywords (all optional) ────────────────────────────────
+    st.markdown("#### Context Inputs  *(all optional — more context = better questions)*")
+
+    tab_jd, tab_cv, tab_kw = st.tabs(
+        ["📋 Job Description", "📄 CV / Resume", "🏷️ Keywords / Tech Stack"]
+    )
 
     with tab_jd:
-        jd_input_type = st.radio(
-            "Input method", ["Upload file", "Paste text"],
-            horizontal=True, key="jd_input_type",
-        )
+        jd_input_type = st.radio("Input method", ["Upload file", "Paste text"],
+                                  horizontal=True, key="jd_input_type")
         jd_text = ""
         if jd_input_type == "Upload file":
             jd_file = st.file_uploader(
-                "Upload JD (PDF, DOCX, TXT)", type=["pdf", "docx", "txt"], key="jd_file"
+                "Upload JD (PDF, DOCX, TXT — up to 10MB)",
+                type=["pdf", "docx", "txt"], key="jd_file",
             )
             if jd_file:
                 jd_text, warn = extract_from_upload(jd_file)
-                if warn:
-                    st.warning(warn)
-                elif jd_text:
-                    st.success(f"✓ Extracted {len(jd_text)} characters from JD")
+                if warn: st.warning(warn)
+                elif jd_text: st.success(f"✓ {len(jd_text)} characters extracted")
         else:
-            jd_text = st.text_area(
-                "Paste job description here",
-                height=200,
-                placeholder="Software Engineer — We are looking for...",
-                key="jd_paste",
-            )
-            if jd_text:
-                jd_text, warn = extract_from_text(jd_text)
-                if warn:
-                    st.caption(f"⚠️ {warn}")
+            jd_raw = st.text_area("Paste job description", height=180,
+                                   placeholder="Software Engineer — We are looking for...",
+                                   key="jd_paste")
+            if jd_raw.strip():
+                jd_text, warn = extract_from_text(jd_raw)
+                if warn: st.caption(f"⚠️ {warn}")
 
     with tab_cv:
-        cv_input_type = st.radio(
-            "Input method", ["Upload file", "Paste text"],
-            horizontal=True, key="cv_input_type",
-        )
+        cv_input_type = st.radio("Input method", ["Upload file", "Paste text"],
+                                  horizontal=True, key="cv_input_type")
         cv_text = ""
         if cv_input_type == "Upload file":
             cv_file = st.file_uploader(
-                "Upload CV (PDF, DOCX, TXT)", type=["pdf", "docx", "txt"], key="cv_file"
+                "Upload CV (PDF, DOCX, TXT — up to 10MB)",
+                type=["pdf", "docx", "txt"], key="cv_file",
             )
             if cv_file:
                 cv_text, warn = extract_from_upload(cv_file)
-                if warn:
-                    st.warning(warn)
-                elif cv_text:
-                    st.success(f"✓ Extracted {len(cv_text)} characters from CV")
+                if warn: st.warning(warn)
+                elif cv_text: st.success(f"✓ {len(cv_text)} characters extracted")
         else:
-            cv_text = st.text_area(
-                "Paste CV/resume here",
-                height=200,
-                placeholder="John Doe | Software Engineer\nExperience: ...",
-                key="cv_paste",
-            )
-            if cv_text:
-                cv_text, warn = extract_from_text(cv_text)
-                if warn:
-                    st.caption(f"⚠️ {warn}")
+            cv_raw = st.text_area("Paste your CV / resume", height=180,
+                                   placeholder="John Doe | Software Engineer\n...",
+                                   key="cv_paste")
+            if cv_raw.strip():
+                cv_text, warn = extract_from_text(cv_raw)
+                if warn: st.caption(f"⚠️ {warn}")
 
-    st.markdown("---")
+    with tab_kw:
+        st.caption(
+            "List the technologies, tools, or topics you want the interview to focus on. "
+            "Used when JD or CV are not provided."
+        )
+        keywords_raw = st.text_area(
+            "Keywords / Tech Stack",
+            height=120,
+            placeholder="Python, FastAPI, PostgreSQL, Docker, REST APIs, Machine Learning...",
+            key="iv_keywords",
+        )
+        keywords = [k.strip() for k in keywords_raw.replace(",", "\n").splitlines()
+                    if k.strip()] if keywords_raw else []
+        if keywords:
+            st.success(f"✓ {len(keywords)} keywords captured: {', '.join(keywords[:5])}" +
+                       (f" +{len(keywords)-5} more" if len(keywords) > 5 else ""))
 
-    # Quality gate
-    jd_ok = len(jd_text.strip()) >= 50
-    cv_ok = len(cv_text.strip()) >= 50
+    st.divider()
 
-    col_info, col_btn = st.columns([3, 1])
-    with col_info:
-        if not jd_ok:
-            st.warning("⚠️ Job description is missing or too short (need ≥ 50 characters).")
-        if not cv_ok:
-            st.warning("⚠️ CV/Resume is missing or too short (need ≥ 50 characters).")
+    # ── Submit ────────────────────────────────────────────────────────────
+    name_ok = len(candidate_name.strip()) >= 2
+    if not name_ok:
+        st.info("Enter your name above to continue.")
 
-    with col_btn:
-        if st.button(
-            "🚀 Generate Questions",
-            type="primary",
-            disabled=not (jd_ok and cv_ok),
-        ):
-            with st.spinner("Generating personalised questions..."):
-                try:
-                    questions = generate_questions(jd_text, cv_text)
-                    st.session_state["iv_jd_text"]   = jd_text
-                    st.session_state["iv_cv_text"]   = cv_text
-                    st.session_state["iv_questions"] = questions
-                    st.session_state["iv_session_id"] = str(uuid.uuid4())[:8]
-                    st.session_state["iv_session_dir"] = str(
-                        PROJECT_ROOT / "output" / "sessions" /
-                        st.session_state["iv_session_id"]
-                    )
-                    st.session_state["iv_stage"] = "ready"
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Question generation failed: {e}")
+    if st.button("✅ Prepare My Interview", type="primary", disabled=not name_ok):
+        # Build keyword-enriched context even without JD/CV
+        keyword_context = (
+            f"Key skills and technologies to focus on: {', '.join(keywords)}"
+            if keywords else ""
+        )
+        jd_final = jd_text or keyword_context or "General software engineering role"
+        cv_final = cv_text or keyword_context or "Candidate with software engineering background"
+
+        difficulty_map = {
+            "Foundational":        "easy",
+            "Professional":        "medium",
+            "Advanced":            "hard",
+            "Comprehensive Mix":   "mix",
+        }
+        type_map = {
+            "Behavioural":      "behavioral",
+            "Technical":        "technical",
+            "HR & Culture Fit": "HR",
+        }
+        selected_types = [type_map[t] for t in q_types] if q_types else []
+
+        st.session_state["iv_candidate_name"] = candidate_name.strip()
+        st.session_state["iv_difficulty"]     = difficulty_map[difficulty]
+        st.session_state["iv_q_types"]        = selected_types
+        st.session_state["iv_jd_text"]        = jd_final
+        st.session_state["iv_cv_text"]        = cv_final
+
+        # Generate questions in background while showing countdown
+        with st.spinner("Preparing your personalised questions..."):
+            try:
+                questions = generate_questions(jd_final, cv_final)
+                st.session_state["iv_questions"]   = questions
+                st.session_state["iv_session_id"]  = str(uuid.uuid4())[:8]
+                st.session_state["iv_session_dir"] = str(
+                    PROJECT_ROOT / "output" / "sessions" /
+                    st.session_state["iv_session_id"]
+                )
+                st.session_state["iv_stage"] = "ready"
+                st.rerun()
+            except Exception as e:
+                st.error(f"Question generation failed: {e}")
 
 
 # ============================================================================
@@ -181,38 +242,36 @@ def _render_setup():
 # ============================================================================
 
 def _render_ready():
-    st.markdown("## ✅ Questions Ready")
+    name = st.session_state.get("iv_candidate_name", "Candidate")
+    st.markdown(f"## ✅ Ready, {name}")
+    st.markdown(
+        f"Your **{len(st.session_state['iv_questions'])} interview questions** "
+        f"have been prepared. You will see each question one at a time — "
+        f"questions are not shown in advance."
+    )
 
     source = st.session_state["iv_questions"][0].get("source", "unknown")
-    source_label = {"groq": "🤖 AI-generated (Groq)", "gemini": "🤖 AI-generated (Gemini)",
-                    "rule_based": "📋 Selected from question bank"}.get(source, source)
+    source_labels = {
+        "groq":       "AI-personalised based on your JD and CV",
+        "gemini":     "AI-personalised based on your JD and CV",
+        "rule_based": "Selected from our curated question bank",
+    }
+    st.info(f"Question source: {source_labels.get(source, source)}")
 
-    st.info(f"Question source: **{source_label}**")
-    st.markdown(f"Session ID: `{st.session_state['iv_session_id']}`")
-
-    st.markdown("### Your Interview Questions")
-    for i, q in enumerate(st.session_state["iv_questions"]):
-        types_label = " + ".join(t.title() for t in q.get("types", []))
-        time_m = q["time_limit_seconds"] // 60
-        time_s = q["time_limit_seconds"] % 60
-        with st.expander(f"Q{i+1} — {types_label} [{time_m}:{time_s:02d}]", expanded=i == 0):
-            st.markdown(f"**{q['question']}**")
-            st.caption(f"Focus skill: {q.get('focus_skill', 'general')} · Difficulty: {q.get('difficulty', 'medium')}")
-
-    st.divider()
+    diff_labels = {"easy":"Foundational","medium":"Professional",
+                   "hard":"Advanced","mix":"Comprehensive Mix"}
+    diff = st.session_state.get("iv_difficulty", "mix")
+    st.markdown(f"**Difficulty:** {diff_labels.get(diff, diff)}")
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("← Regenerate Questions", type="secondary"):
-            st.session_state["iv_questions"] = []
+        if st.button("← Back to Setup", type="secondary"):
             st.session_state["iv_stage"] = "setup"
             st.rerun()
     with col2:
-        if st.button("▶️ Start Interview", type="primary"):
-            # Initialise recording server now
+        if st.button("▶️ Begin Interview", type="primary"):
             session_dir = st.session_state["iv_session_dir"]
-            rec_dir = str(Path(session_dir) / "recordings")
-            get_recording_server(rec_dir)
+            get_recording_server(str(Path(session_dir) / "recordings"))
             st.session_state["iv_stage"] = "answering"
             st.rerun()
 

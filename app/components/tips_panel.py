@@ -108,13 +108,22 @@ def render_processing_panel(
 
     st.divider()
 
-    # ── Tip rotation ────────────────────────────────────────────────────────
     if not tips:
-        st.info("While you wait, review your STAR method structure for the next answer.")
         return
 
+    # Auto-rotate based on wall clock — no button needed
+    # Every 9 seconds = next tip. User can also click arrows.
+    cycle_seconds = 9
+    auto_idx = int(time.time() / cycle_seconds) % len(tips)
+
+    # Manual override stored in session_state
     if tip_index_key not in st.session_state:
-        st.session_state[tip_index_key] = 0
+        st.session_state[tip_index_key] = auto_idx
+
+    # Sync to auto if no manual override in this cycle
+    if st.session_state.get(f"{tip_index_key}_last_auto") != auto_idx:
+        st.session_state[tip_index_key]             = auto_idx
+        st.session_state[f"{tip_index_key}_last_auto"] = auto_idx
 
     idx = st.session_state[tip_index_key] % len(tips)
 
@@ -123,12 +132,10 @@ def render_processing_panel(
 
     col_prev, col_next = st.columns(2)
     with col_prev:
-        if st.button("← Previous tip", key=f"tip_prev_{tip_index_key}"):
+        if st.button("← Previous", key=f"tip_prev_{tip_index_key}"):
             st.session_state[tip_index_key] = (idx - 1) % len(tips)
-            st.rerun()
     with col_next:
-        if st.button("Next tip →", key=f"tip_next_{tip_index_key}"):
+        if st.button("Next →", key=f"tip_next_{tip_index_key}"):
             st.session_state[tip_index_key] = (idx + 1) % len(tips)
-            st.rerun()
 
-    st.caption(f"Tip {idx + 1} of {len(tips)}")
+    st.caption(f"Tip {idx + 1} of {len(tips)}  ·  auto-advances every {cycle_seconds}s")

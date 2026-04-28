@@ -59,6 +59,18 @@ def _build_prompt(jd_text: str, cv_text: str) -> str:
 
 Given the job description and candidate CV below, generate exactly {NUM_QUESTIONS} interview questions.
 
+difficulty_instruction = {
+    "easy":   "Make questions straightforward with clear expected structure.",
+    "medium": "Use real-world scenarios requiring specific examples.",
+    "hard":   "Use high-pressure, technically demanding questions.",
+    "mix":    "Vary difficulty: 1 easy, 2 medium, 2 hard.",
+}.get(difficulty, "")
+
+type_instruction = (
+    f"Focus primarily on these question types: {', '.join(question_types)}."
+    if question_types else "Use a balanced mix of behavioral, technical, and HR questions."
+)
+
 Rules:
 - Each question must be a hybrid of at least 2 types from: behavioral, technical, HR
 - Questions must directly reference skills, technologies, or experiences from BOTH the JD and CV
@@ -230,6 +242,8 @@ def generate_questions(
     jd_text: str,
     cv_text: str,
     use_api: Optional[bool] = None,
+    difficulty: str = "mix",
+    question_types: Optional[list] = None,
 ) -> list:
     """
     Generate NUM_QUESTIONS personalised interview questions.

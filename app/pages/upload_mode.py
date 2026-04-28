@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-
+import threading
 import streamlit as st
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -55,66 +55,95 @@ def render() -> None:
     if not st.button("▶️ Run Full Analysis", type="primary"):
         return
 
-    # ── Save uploaded file to temp location ───────────────────────────────────
     tmp_dir  = tempfile.mkdtemp(prefix="upload_")
     tmp_path = str(Path(tmp_dir) / uploaded.name)
     with open(tmp_path, "wb") as f:
         f.write(uploaded.read())
 
-    session_out = str(PROJECT_ROOT / "output" / "uploads" / f"upload_{int(time.time())}")
+    session_out = str(
+        PROJECT_ROOT / "output" / "uploads" / f"upload_{int(time.time())}"
+    )
 
-    # ── Run pipeline ──────────────────────────────────────────────────────────
-    progress = st.progress(0, text="Starting analysis...")
-    status   = st.empty()
-    tips_ph  = st.empty()
+    # Run pipeline in background thread
+    result_holder = {"result": None, "error": None, "done": False}
 
-    tips = _load_tips()
-    tip_idx = 0
+    def _run():
+        try:
+            from src.pipeline_runner import run_full_pipeline
+            result_holder["result"] = run_full_pipeline(
+                video_path=tmp_path,
+                question_id=question_id,
+                session_output_dir=session_out,
+            )
+        except Exception as e:
+            result_holder["error"] = str(e)
+        finally:
+            result_holder["done"] = True
 
-    try:
-        from src.pipeline_runner import run_full_pipeline
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
 
-        phases = [
-            (25,  "🎵 Phase 1: Analysing audio..."),
-            (50,  "📝 Phase 2: Analysing language..."),
-            (75,  "📷 Phase 3: Analysing video..."),
-            (95,  "🧮 Phase 4: Computing scores..."),
-        ]
+    # Poll with rotating tips
+    tips      = _load_tips()
+    tip_idx   = 0
+    phases    = [
+        "🎵 Transcribing audio (Whisper)...",
+        "📝 Analysing language...",
+        "📷 Analysing video...",
+        "🧮 Computing final scores...",
+    ]
+    phase_times = [0, 160, 185, 205]  # approximate seconds each phase starts
+    start_time  = time.time()
 
-        # We run all phases in sequence — show tips while waiting
-        # Since this runs in main thread (no async here), we just show progress
-        status.info(phases[0][1])
-        progress.progress(5, text=phases[0][1])
+    progress_bar = st.progress(0)
+    status_text  = st.empty()
+    tip_box      = st.empty()
 
-        # Show a tip while pipeline runs
-        if tips:
-            with tips_ph.container():
-                st.markdown("##### 💡 While you wait...")
-                render_tip_card(tips[tip_idx % len(tips)])
+    while not result_holder["done"]:
+        elapsed = time.time() - start_time
+        # Estimate progress based on elapsed time (total ~210s on your hardware)
+        pct = min(int((elapsed / 220) * 95), 95)
+        phase_label = phases[0]
+        for i, t_threshold in enumerate(phase_times):
+            if elapsed >= t_threshold:
+                phase_label = phases[i]
+        progress_bar.progress(pct, text=phase_label)
 
-        result = run_full_pipeline(
-            video_path=tmp_path,
-            question_id=question_id,
-            session_output_dir=session_out,
-        )
+        # Rotate tips every 9 seconds
+        tip_idx_current = int(elapsed / 9) % len(tips) if tips else 0
+        with tip_box.container():
+            st.markdown("##### 💡 While you wait...")
+            render_tip_card(tips[tip_idx_current])
 
-        # Attach PNG paths for deep dive
-        q_out = Path(session_out) / question_id
-        result["_paths"] = {
-            "audio_png": str(q_out / "audio" / "audio_dashboard.png"),
-            "nlp_png":   str(q_out / "nlp"   / "nlp_dashboard.png"),
-            "video_png": str(q_out / "video" / "video_dashboard.png"),
-            "final_png": str(q_out / "final" / f"final_score_{question_id}.png"),
-        }
+        time.sleep(2)
+        st.rerun()  # triggers UI refresh
 
-        progress.progress(100, text="✅ Analysis complete!")
-        tips_ph.empty()
+    if result_holder["error"]:
+        progress_bar.empty()
+        tip_box.empty()
+        st.error(f"Analysis failed: {result_holder['error']}")
+        return
 
-        st.markdown("---")
-        st.markdown(f"## 📊 Results — {question_id}")
-        render_question_scorecard(result)
+    result = result_holder["result"]
+    q_out  = Path(session_out) / question_id
+    result["_paths"] = {
+        "audio_png": str(q_out / "audio" / "audio_dashboard.png"),
+        "nlp_png":   str(q_out / "nlp"   / "nlp_dashboard.png"),
+        "video_png": str(q_out / "video" / "video_dashboard.png"),
+        "final_png": str(q_out / "final" / f"final_score_{question_id}.png"),
+    }
 
-    except Exception as e:
+    progress_bar.progress(100, text="✅ Analysis complete!")
+    tip_box.empty()
+    time.sleep(0.5)
+    progress_bar.empty()
+
+    st.markdown("---")
+    st.markdown(f"## 📊 Results — {question_id}")
+    render_question_scorecard(result)
+
+
+'''    except Exception as e:
         progress.empty()
         tips_ph.empty()
         st.error(f"Analysis failed: {e}")
@@ -124,7 +153,7 @@ def render() -> None:
         try:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         except Exception:
-            pass
+            pass'''
 
 
 def _render_upload_guide() -> None:
