@@ -1,3 +1,4 @@
+from pathlib import Path
 """
 src/audio_pipeline.py
 ─────────────────────
@@ -150,15 +151,17 @@ class AudioPipeline:
         """
         assert_file_exists(self.video_path, "Video")
 
+        video_abs = str(Path(self.video_path).resolve())
+        audio_abs = str(Path(self.audio_path).resolve())
         command = [
             "ffmpeg",
-            "-i",       self.video_path,
+            "-i",       video_abs,
             "-vn",
             "-acodec",  "pcm_s16le",
             "-ar",      str(AUDIO_SAMPLE_RATE),
             "-ac",      "1",
             "-y",
-            self.audio_path
+            audio_abs,
         ]
 
         self.logger.info("Extracting audio from video...")

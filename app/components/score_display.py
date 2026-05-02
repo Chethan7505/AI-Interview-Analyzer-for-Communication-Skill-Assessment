@@ -51,8 +51,11 @@ def _score_color(score: float) -> str:
 # SINGLE ANSWER — QUESTION SCORE CARD
 # ============================================================================
 
-def render_question_scorecard(result: dict, question_text: str = "") -> None:
-    """
+def render_question_scorecard(result: dict, question_text: str = "", uid: str = "") -> None:
+    # uid must be unique per call — pass question_id from caller
+    if not uid:
+        uid = result.get("question_id", "Q")    
+        """
     Render the full result card for one question answer.
     Includes: final score, dimension bars, sub-score radar, feedback, PNG expander.
     """
@@ -93,6 +96,25 @@ def render_question_scorecard(result: dict, question_text: str = "") -> None:
 
     st.markdown("<br>", unsafe_allow_html=True)
 
+    # ── Answer keyword coverage (if available) ────────────────────────────────
+    q_keywords = result.get("_question_keywords", [])
+    if q_keywords:
+        st.markdown("#### 🔑 Key Concepts Coverage")
+        transcript = result.get("_transcript", "").lower()
+        cols = st.columns(len(q_keywords[:6]))
+        for i, kw in enumerate(q_keywords[:6]):
+            covered = kw.lower() in transcript
+            color   = GREEN if covered else RED
+            icon    = "✓" if covered else "✗"
+            with cols[i]:
+                st.markdown(
+                    f'<div style="background:{CARD};border:1px solid {color};'
+                    f'border-radius:6px;padding:8px;text-align:center;font-size:12px;">'
+                    f'<span style="color:{color};font-weight:bold;">{icon}</span><br>'
+                    f'<span style="color:#c9d1d9;">{kw}</span></div>',
+                    unsafe_allow_html=True,
+                )
+    
     # ── Dimension bars ───────────────────────────────────────────────────────
     dims = {
         "🎙 Audio":    result["audio"]["dimension_score"],
@@ -122,7 +144,7 @@ def render_question_scorecard(result: dict, question_text: str = "") -> None:
         height=200,
         bargap=0.3,
     )
-    st.plotly_chart(fig_dims, use_container_width=True)
+    st.plotly_chart(fig_dims, use_container_width=True, key=f"dims_{uid}")
 
     # ── Radar chart ──────────────────────────────────────────────────────────
     radar_cats = [
@@ -159,7 +181,7 @@ def render_question_scorecard(result: dict, question_text: str = "") -> None:
         title=dict(text="Skill Radar", font=dict(size=14)),
         height=380,
     )
-    st.plotly_chart(fig_radar, use_container_width=True)
+    st.plotly_chart(fig_radar, use_container_width=True, key=f"radar_{uid}")
 
     # ── Feedback columns ─────────────────────────────────────────────────────
     col_str, col_imp = st.columns(2)
@@ -284,7 +306,8 @@ def render_session_report(session_report: dict, all_results: list) -> None:
         yaxis=dict(range=[0, 105], showgrid=True, gridcolor=BORDER, title="Score"),
         height=320,
     )
-    st.plotly_chart(fig_trend, use_container_width=True)
+    st.plotly_chart(fig_trend, use_container_width=True, key="session_trend")
+
 
     # ── Dimension averages bar ────────────────────────────────────────────────
     dim_avgs = sr["dimension_averages"]
@@ -311,7 +334,8 @@ def render_session_report(session_report: dict, all_results: list) -> None:
         showlegend=False,
         height=220,
     )
-    st.plotly_chart(fig_dims, use_container_width=True)
+    st.plotly_chart(fig_dims,  use_container_width=True, key="session_dims_avg")
+
 
     # ── Ranking table ─────────────────────────────────────────────────────────
     st.markdown("#### 🏆 Answer Ranking")

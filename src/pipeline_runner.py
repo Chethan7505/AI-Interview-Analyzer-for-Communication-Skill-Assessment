@@ -42,12 +42,11 @@ Expected pipeline class signatures (from Phase 1-3 implementation):
 import sys
 import os
 from pathlib import Path
-from unittest import result
 
 # Ensure project root is in path regardless of where this is called from
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+root = str(Path(__file__).resolve().parent.parent)
+if root not in sys.path:
+        sys.path.insert(0, root)
 
 from src.utils.logger import get_logger
 
@@ -73,6 +72,9 @@ def run_full_pipeline(
     Raises:
         RuntimeError if any pipeline phase fails
     """
+    # Convert to absolute path immediately — protects against cwd changes
+    video_path = str(Path(video_path).resolve())
+
     base = Path(session_output_dir) / question_id
     audio_out = str(base / "audio")
     nlp_out   = str(base / "nlp")

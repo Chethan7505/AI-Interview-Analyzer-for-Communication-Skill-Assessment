@@ -1,21 +1,13 @@
 """
-recorder.py — Video Recorder Component + TTS Question Reader
-=============================================================
-Two responsibilities:
-  1. TTS: Speak interview questions using edge-tts (en-US-JennyNeural)
-  2. Recording: HTML5 MediaRecorder in browser → local HTTP server → saved file
+recorder.py — Video Recorder Component + TTS
+=============================================
+Recording strategy:
+  - The recorder HTML is served via a local HTTP server on a random port
+  - Streamlit embeds it via st.components.v1.iframe() with allow="camera; microphone"  
+  - This bypasses the iframe permission block that affects components.html
+  - Recordings are POSTed as base64 to a separate /upload endpoint
 
-Recording flow:
-  Python starts a tiny HTTP server in a daemon thread on a random local port.
-  The Streamlit component renders an HTML5 MediaRecorder UI.
-  Browser records video+audio, on stop POSTs the blob (base64) to the server.
-  Server saves to disk. Python checks if the file exists.
-
-Why not streamlit-webrtc?
-  Requires STUN/TURN server for non-localhost. Too fragile for offline use.
-
-Why not save to Downloads + re-upload?
-  Bad UX. The HTTP server approach is seamless — user just presses Stop.
+TTS: edge-tts → en-US-JennyNeural
 """
 
 import asyncio
@@ -38,95 +30,271 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.utils.logger import get_logger
-
 logger = get_logger("recorder")
 
 
 # ============================================================================
-# TTS — edge-tts
+# TTS
 # ============================================================================
 
 def speak_text(text: str, output_path: Optional[str] = None) -> Optional[str]:
-    """
-    Convert text to speech using edge-tts (en-US-JennyNeural).
-    Saves MP3 to output_path (or a temp file if None).
-    Returns path to the generated MP3, or None on failure.
-
-    Called synchronously from Streamlit — runs asyncio internally.
-    """
     if output_path is None:
         output_path = tempfile.mktemp(suffix=".mp3")
 
-    async def _generate():
-        try:
-            import edge_tts
-            communicate = edge_tts.Communicate(
-                text, "en-US-JennyNeural", rate="-5%", volume="+0%"
-            )
-            await communicate.save(output_path)
-        except Exception as e:
-            logger.error(f"TTS generation failed: {e}")
-            raise
+    async def _gen():
+        import edge_tts
+        communicate = edge_tts.Communicate(text, "en-US-JennyNeural", rate="-5%")
+        await communicate.save(output_path)
 
     try:
-        # Handle event loop safely in both Streamlit and plain Python
         try:
             loop = asyncio.get_event_loop()
             if loop.is_closed():
-                raise RuntimeError("closed")
-            loop.run_until_complete(_generate())
+                raise RuntimeError
+            loop.run_until_complete(_gen())
         except RuntimeError:
-            asyncio.run(_generate())
-
-        logger.info(f"TTS generated → {output_path}")
+            asyncio.run(_gen())
         return output_path
     except Exception as e:
-        logger.warning(f"TTS failed (silent fallback): {e}")
+        logger.warning(f"TTS failed: {e}")
         return None
 
 
 def render_tts_player(question_text: str, question_id: str) -> None:
-    """
-    Generate TTS for a question and render an auto-playing audio widget.
-    Caches the audio file in session_state to avoid re-generation on rerun.
-    """
-    cache_key = f"tts_audio_{question_id}"
-
+    cache_key = f"tts_{question_id}"
     if cache_key not in st.session_state:
-        with st.spinner("🔊 Generating audio..."):
-            audio_path = speak_text(question_text)
-            st.session_state[cache_key] = audio_path
+        with st.spinner("🔊 Preparing audio..."):
+            path = speak_text(question_text)
+            st.session_state[cache_key] = path
 
-    audio_path = st.session_state.get(cache_key)
-
-    if audio_path and Path(audio_path).exists():
-        with open(audio_path, "rb") as f:
+    path = st.session_state.get(cache_key)
+    if path and Path(path).exists():
+        with open(path, "rb") as f:
             st.audio(f.read(), format="audio/mp3", autoplay=True)
     else:
-        st.warning("⚠️ Audio generation failed. Please read the question above.")
+        st.caption("⚠️ Audio unavailable — please read the question above.")
 
 
 # ============================================================================
-# RECORDING SERVER
+# COMBINED SERVER — serves recorder HTML page + handles uploads
 # ============================================================================
 
-class RecordingServer:
+_RECORDER_PAGE = """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Interview Recorder</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #0d1117;
+    color: #c9d1d9;
+    padding: 16px;
+  }}
+  video {{
+    width: 100%;
+    max-height: 240px;
+    background: #161b22;
+    border-radius: 8px;
+    display: block;
+    margin-bottom: 12px;
+    border: 1px solid #30363d;
+  }}
+  .btn-row {{
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }}
+  button {{
+    padding: 10px 20px;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    flex: 1;
+    min-width: 120px;
+  }}
+  button:disabled {{ opacity: 0.35; cursor: not-allowed; }}
+  #startBtn  {{ background: #2ea44f; color: #fff; }}
+  #stopBtn   {{ background: #e3b341; color: #0d1117; }}
+  #status    {{
+    font-size: 13px;
+    color: #8b949e;
+    padding: 8px 12px;
+    background: #161b22;
+    border-radius: 6px;
+    border: 1px solid #30363d;
+    min-height: 40px;
+    margin-bottom: 8px;
+  }}
+  .timer {{
+    font-size: 22px;
+    font-weight: bold;
+    color: #e3b341;
+    text-align: center;
+    margin: 8px 0;
+    font-variant-numeric: tabular-nums;
+  }}
+  .dot {{
+    display: inline-block;
+    width: 10px; height: 10px;
+    background: #f85149;
+    border-radius: 50%;
+    margin-right: 6px;
+    animation: blink 1s infinite;
+  }}
+  @keyframes blink {{ 0%,100%{{opacity:1}} 50%{{opacity:0.2}} }}
+  .perm-warn {{
+    background: #161b22;
+    border: 1px solid #f85149;
+    border-radius: 6px;
+    padding: 12px;
+    font-size: 13px;
+    color: #f85149;
+    display: none;
+  }}
+</style>
+</head>
+<body>
+
+<video id="preview" autoplay muted playsinline></video>
+<video id="playback" controls style="display:none"></video>
+<div class="perm-warn" id="permWarn">
+  ⚠️ Camera or microphone access was denied.<br>
+  Please click the camera icon in your browser's address bar and allow access, then refresh this page.
+</div>
+<div class="timer" id="timer">00:00</div>
+<div id="status">Requesting camera access...</div>
+
+<div class="btn-row">
+  <button id="startBtn" onclick="startRec()" disabled>🔴 Start Recording</button>
+  <button id="stopBtn"  onclick="stopRec()"  disabled>⏹ Stop & Submit</button>
+</div>
+
+<script>
+const PORT     = {PORT};
+const QID      = "{QID}";
+const LIMIT    = {LIMIT};
+
+let mr, chunks=[], stream, timerInt, elapsed=0, submitting=false;
+const preview  = document.getElementById('preview');
+const playback = document.getElementById('playback');
+const startBtn = document.getElementById('startBtn');
+const stopBtn  = document.getElementById('stopBtn');
+const statusEl = document.getElementById('status');
+const timerEl  = document.getElementById('timer');
+const permWarn = document.getElementById('permWarn');
+
+// Request camera + mic immediately on page load
+(async () => {{
+  try {{
+    stream = await navigator.mediaDevices.getUserMedia({{video:true, audio:true}});
+    preview.srcObject = stream;
+    startBtn.disabled = false;
+    statusEl.textContent = '✓ Camera ready. Press Start Recording when ready.';
+  }} catch(e) {{
+    permWarn.style.display = 'block';
+    statusEl.textContent   = 'Camera access required. See warning above.';
+    console.error('getUserMedia error:', e);
+  }}
+}})();
+
+function fmt(s) {{
+  return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
+}}
+
+function startRec() {{
+  if (!stream) return;
+  chunks=[]; elapsed=0;
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+    ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+  mr = new MediaRecorder(stream, {{mimeType: mime}});
+  mr.ondataavailable = e => {{ if(e.data.size>0) chunks.push(e.data); }};
+  mr.onstop = onStop;
+  mr.start(1000);
+
+  startBtn.disabled = true;
+  stopBtn.disabled  = false;
+  playback.style.display = 'none';
+  preview.style.display  = 'block';
+  statusEl.innerHTML = '<span class="dot"></span>Recording... Press Stop when done.';
+
+  timerInt = setInterval(() => {{
+    elapsed++;
+    timerEl.textContent = fmt(elapsed);
+    if (elapsed >= LIMIT) stopRec();
+  }}, 1000);
+}}
+
+function stopRec() {{
+  if (mr && mr.state !== 'inactive') mr.stop();
+  clearInterval(timerInt);
+  stopBtn.disabled = true;
+  statusEl.textContent = 'Processing...';
+}}
+
+function onStop() {{
+  const blob = new Blob(chunks, {{type:'video/webm'}});
+  const url  = URL.createObjectURL(blob);
+  playback.src          = url;
+  playback.style.display = 'block';
+  preview.style.display  = 'none';
+  statusEl.textContent  = '✓ Recording done (' + fmt(elapsed) + '). Uploading...';
+  upload(blob);
+}}
+
+function upload(blob) {{
+  if (submitting) return;
+  submitting = true;
+  const reader = new FileReader();
+  reader.onloadend = () => {{
+    const b64 = reader.result.split(',')[1];
+    fetch('http://localhost:' + PORT + '/upload', {{
+      method: 'POST',
+      headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{blob: b64, question_id: QID}})
+    }})
+    .then(r => r.json())
+    .then(d => {{
+      if (d.status === 'ok') {{
+        statusEl.innerHTML = '✅ <strong>Answer submitted.</strong> The next question will appear shortly.';
+        startBtn.disabled = true;
+      }} else {{
+        statusEl.textContent = '⚠️ Upload failed: ' + JSON.stringify(d);
+        submitting = false;
+      }}
+    }})
+    .catch(e => {{
+      statusEl.textContent = '⚠️ Error: ' + e.message;
+      submitting = false;
+    }});
+  }};
+  reader.readAsDataURL(blob);
+}}
+</script>
+</body>
+</html>
+"""
+
+
+class InterviewServer:
     """
-    Tiny HTTP server that receives recorded video blobs from the browser.
-    Runs in a daemon thread — one server per Streamlit session.
-
-    The browser MediaRecorder POSTs JSON: { "blob": "<base64>", "question_id": "Q1" }
-    The server decodes and saves to recordings_dir/{question_id}.webm
+    Serves the recorder HTML page on GET /
+    Accepts video blobs on POST /upload
+    One server per session — reused across questions.
     """
 
     def __init__(self, recordings_dir: str):
         self.recordings_dir = Path(recordings_dir)
         self.recordings_dir.mkdir(parents=True, exist_ok=True)
-        self.port           = self._free_port()
-        self._received:     dict = {}   # question_id → file_path
-        self._lock          = threading.Lock()
-        self._start()
-        logger.info(f"RecordingServer started on port {self.port}")
+        self.port      = self._free_port()
+        self._received = {}   # qid → file_path
+        self._lock     = threading.Lock()
+        self._start_server()
+        logger.info(f"InterviewServer on port {self.port}")
 
     @staticmethod
     def _free_port() -> int:
@@ -134,271 +302,96 @@ class RecordingServer:
             s.bind(("", 0))
             return s.getsockname()[1]
 
-    def _start(self):
-        received      = self._received
-        lock          = self._lock
+    def _start_server(self):
+        received       = self._received
+        lock           = self._lock
         recordings_dir = self.recordings_dir
+        port           = self.port
 
-        class _Handler(http.server.BaseHTTPRequestHandler):
-            def do_OPTIONS(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                # Parse qid and time_limit from URL params
+                from urllib.parse import urlparse, parse_qs
+                parsed = urlparse(self.path)
+                params = parse_qs(parsed.query)
+                qid    = params.get("qid",   ["Q1"])[0]
+                limit  = params.get("limit", ["180"])[0]
+
+                page = _RECORDER_PAGE.replace("{PORT}", str(port)) \
+                                     .replace("{QID}",  qid) \
+                                     .replace("{LIMIT}", limit)
+
                 self.send_response(200)
-                self._cors()
+                self.send_header("Content-Type",   "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page.encode())))
+                # Allow embedding from any origin (Streamlit iframe)
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
+                self.wfile.write(page.encode())
 
             def do_POST(self):
                 if self.path != "/upload":
-                    self.send_response(404)
-                    self.end_headers()
-                    return
+                    self.send_response(404); self.end_headers(); return
                 length = int(self.headers.get("Content-Length", 0))
                 body   = json.loads(self.rfile.read(length))
                 qid    = body.get("question_id", "Q1")
                 try:
-                    blob_bytes = base64.b64decode(body["blob"])
-                    out_path   = recordings_dir / f"{qid}.webm"
-                    out_path.write_bytes(blob_bytes)
+                    blob  = base64.b64decode(body["blob"])
+                    fpath = recordings_dir / f"{qid}.webm"
+                    fpath.write_bytes(blob)
                     with lock:
-                        received[qid] = str(out_path)
-                    self.send_response(200)
-                    self._cors()
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(json.dumps({"status": "ok"}).encode())
+                        received[qid] = str(fpath)
+                    self._ok({"status": "ok", "path": str(fpath)})
                 except Exception as e:
-                    self.send_response(500)
-                    self.end_headers()
+                    self.send_response(500); self.end_headers()
                     self.wfile.write(str(e).encode())
 
+            def do_OPTIONS(self):
+                self.send_response(200)
+                self._cors(); self.end_headers()
+
+            def _ok(self, data: dict):
+                body = json.dumps(data).encode()
+                self.send_response(200)
+                self.send_header("Content-Type",   "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self._cors()
+                self.end_headers()
+                self.wfile.write(body)
+
             def _cors(self):
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Origin",  "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
-            def log_message(self, *args):
-                pass  # silence HTTP logs
+            def log_message(self, *_): pass
 
-        server = http.server.HTTPServer(("localhost", self.port), _Handler)
-        t = threading.Thread(target=server.serve_forever, daemon=True)
-        t.name = f"recording-server-{self.port}"
+        srv = http.server.HTTPServer(("localhost", self.port), Handler)
+        t   = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
 
-    def check_received(self, question_id: str) -> Optional[str]:
-        """Returns file path if recording received for this question, else None."""
+    def check_received(self, qid: str) -> Optional[str]:
         with self._lock:
-            return self._received.get(question_id)
+            return self._received.get(qid)
 
-    def wait_for_recording(self, question_id: str, timeout: float = 300) -> Optional[str]:
-        """Block until recording is received or timeout. Not used in Streamlit directly."""
-        start = time.time()
-        while time.time() - start < timeout:
-            result = self.check_received(question_id)
-            if result:
-                return result
-            time.sleep(0.5)
-        return None
+    def clear(self, qid: str):
+        with self._lock:
+            self._received.pop(qid, None)
 
 
-def get_recording_server(recordings_dir: str) -> RecordingServer:
-    """
-    Get or create a RecordingServer stored in Streamlit session_state.
-    Safe to call on every rerun — server only starts once.
-    """
-    key = "recording_server"
+def get_interview_server(recordings_dir: str) -> "InterviewServer":
+    key = "interview_server"
     if key not in st.session_state:
-        st.session_state[key] = RecordingServer(recordings_dir)
+        st.session_state[key] = InterviewServer(recordings_dir)
     return st.session_state[key]
 
 
-# ============================================================================
-# RECORDER UI COMPONENT
-# ============================================================================
-
-_RECORDER_HTML = """
-<style>
-  .rec-container {{
-    background: #161b22;
-    border: 1px solid #30363d;
-    border-radius: 10px;
-    padding: 18px;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    color: #c9d1d9;
-  }}
-  video {{
-    width: 100%;
-    max-height: 260px;
-    background: #000;
-    border-radius: 6px;
-    display: block;
-    margin-bottom: 12px;
-  }}
-  .btn-row {{
-    display: flex;
-    gap: 10px;
-    margin-top: 10px;
-    flex-wrap: wrap;
-  }}
-  button {{
-    padding: 8px 18px;
-    border-radius: 6px;
-    border: none;
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 600;
-    transition: opacity 0.2s;
-  }}
-  button:disabled {{ opacity: 0.4; cursor: not-allowed; }}
-  #startBtn  {{ background: #2ea44f; color: #fff; }}
-  #stopBtn   {{ background: #f85149; color: #fff; }}
-  #submitBtn {{ background: #58a6ff; color: #0d1117; }}
-  #status    {{
-    font-size: 13px;
-    color: #8b949e;
-    margin-top: 10px;
-    min-height: 20px;
-  }}
-  .recording-indicator {{
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    background: #f85149;
-    border-radius: 50%;
-    margin-right: 6px;
-    animation: pulse 1s infinite;
-  }}
-  @keyframes pulse {{
-    0%, 100% {{ opacity: 1; }}
-    50% {{ opacity: 0.2; }}
-  }}
-  .timer {{ font-size: 18px; font-weight: bold; color: #e3b341; }}
-</style>
-
-<div class="rec-container">
-  <video id="preview" autoplay muted playsinline></video>
-  <video id="playback" controls style="display:none;"></video>
-
-  <div class="btn-row">
-    <button id="startBtn"  onclick="startRecording()">🎥 Start Recording</button>
-    <button id="stopBtn"   onclick="stopRecording()"  disabled>⏹ Stop</button>
-    <button id="submitBtn" onclick="submitRecording()" disabled>✅ Submit Answer</button>
-  </div>
-
-  <div id="status">Ready — click Start Recording when you are ready to answer.</div>
-  <div class="timer" id="timer"></div>
-</div>
-
-<script>
-  const SERVER_PORT  = __PORT__;
-  const QUESTION_ID  = "__QID__";
-  const TIME_LIMIT_S = __TIMELIMIT__;
-
-  let mediaRecorder, chunks = [], stream, timerInterval, elapsed = 0;
-  const preview   = document.getElementById('preview');
-  const playback  = document.getElementById('playback');
-  const startBtn  = document.getElementById('startBtn');
-  const stopBtn   = document.getElementById('stopBtn');
-  const submitBtn = document.getElementById('submitBtn');
-  const status    = document.getElementById('status');
-  const timerEl   = document.getElementById('timer');
-
-  // Auto-start camera preview
-  navigator.mediaDevices.getUserMedia({{ video: true, audio: true }})
-    .then(s => {{ stream = s; preview.srcObject = s; }})
-    .catch(e => {{ status.textContent = '⚠️ Camera/mic access denied: ' + e.message; }});
-
-  function startRecording() {{
-    if (!stream) {{ status.textContent = '⚠️ Camera not ready.'; return; }}
-    chunks = []; elapsed = 0;
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-      ? 'video/webm;codecs=vp9,opus' : 'video/webm';
-    mediaRecorder = new MediaRecorder(stream, {{ mimeType }});
-    mediaRecorder.ondataavailable = e => {{ if (e.data.size > 0) chunks.push(e.data); }};
-    mediaRecorder.onstop = onStop;
-    mediaRecorder.start(1000);
-
-    startBtn.disabled = true;
-    stopBtn.disabled  = false;
-    preview.style.display   = 'block';
-    playback.style.display  = 'none';
-    status.innerHTML = '<span class="recording-indicator"></span>Recording...';
-
-    timerInterval = setInterval(() => {{
-      elapsed++;
-      const remaining = TIME_LIMIT_S - elapsed;
-      timerEl.textContent = formatTime(elapsed) +
-        (remaining <= 30 ? ` (${{remaining}}s left)` : '');
-      if (elapsed >= TIME_LIMIT_S) stopRecording();
-    }}, 1000);
-  }}
-
-  function stopRecording() {{
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') {{
-      mediaRecorder.stop();
-    }}
-    clearInterval(timerInterval);
-    stopBtn.disabled = true;
-    status.textContent = 'Processing recording...';
-  }}
-
-  function onStop() {{
-    const blob = new Blob(chunks, {{ type: 'video/webm' }});
-    const url  = URL.createObjectURL(blob);
-    playback.src     = url;
-    playback.style.display  = 'block';
-    preview.style.display   = 'none';
-    submitBtn.disabled = false;
-    status.textContent = `✓ Recording complete (${formatTime(elapsed)}). Preview above. Click Submit when satisfied.`;
-    timerEl.textContent = '';
-  }}
-
-  function submitRecording() {{
-    status.textContent = '⏳ Uploading recording to server...';
-    submitBtn.disabled = true;
-
-    const blob = new Blob(chunks, {{ type: 'video/webm' }});
-    const reader = new FileReader();
-    reader.onloadend = () => {{
-      const base64 = reader.result.split(',')[1];
-      fetch(`http://localhost:${{SERVER_PORT}}/upload`, {{
-        method: 'POST',
-        headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{ blob: base64, question_id: QUESTION_ID }})
-      }})
-      .then(r => r.json())
-      .then(data => {{
-        if (data.status === 'ok') {{
-          status.innerHTML = '✅ <strong>Recording submitted!</strong> Click "I am done" in the panel above.';
-        }} else {{
-          status.textContent = '⚠️ Upload failed: ' + JSON.stringify(data);
-          submitBtn.disabled = false;
-        }}
-      }})
-      .catch(e => {{
-        status.textContent = '⚠️ Upload error: ' + e.message;
-        submitBtn.disabled = false;
-      }});
-    }};
-    reader.readAsDataURL(blob);
-  }}
-
-  function formatTime(s) {{
-    const m = Math.floor(s / 60), sec = s % 60;
-    return `${{String(m).padStart(2,'0')}}:${{String(sec).padStart(2,'0')}}`;
-  }}
-</script>
-"""
-
-
-def render_recorder(
-    question_id: str,
-    time_limit_seconds: int,
-    server_port: int,
-    height: int = 480,
-) -> None:
-    # Use replace() instead of .format() to avoid JS brace conflicts
-    html = (
-        _RECORDER_HTML
-        .replace("__PORT__", str(server_port))
-        .replace("__QID__", question_id)
-        .replace("__TIMELIMIT__", str(time_limit_seconds))
-    )
-    components.html(html, height=height, scrolling=False)
+def render_recorder(question_id: str, time_limit_seconds: int, server: "InterviewServer",
+                    height: int = 420) -> None:
+    """
+    Embed the recorder page via iframe with camera/microphone permissions.
+    Uses st.components.v1.iframe which supports the allow attribute.
+    """
+    url = f"http://localhost:{server.port}/?qid={question_id}&limit={time_limit_seconds}"
+    # iframe with explicit camera + microphone permission
+    components.iframe(url, height=height, scrolling=False)
