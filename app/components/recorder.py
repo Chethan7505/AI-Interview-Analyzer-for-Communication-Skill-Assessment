@@ -2,29 +2,29 @@
 recorder.py — Video Recorder Component + TTS
 =============================================
 Recording strategy:
-  - InterviewServer serves the recorder HTML on a random localhost port
-  - render_recorder() shows a link that opens the recorder in a NEW TAB
-  - New tab has full camera/microphone permission (no iframe restrictions)
-  - Recording starts automatically after camera initialises (autostart=1)
-  - Completed recordings are POSTed as base64 to /upload endpoint
-  - Streamlit polls server.check_received(qid) every 3s to detect submission
+  - streamlit-webrtc handles camera/microphone inside Streamlit natively
+  - No new tabs, no iframe permission issues
+  - WebRtcMode.SENDONLY: browser sends frames to server, no playback stream
+  - Raw av.VideoFrame + av.AudioFrame collected in thread-safe queues
+  - On Stop: frames muxed into .webm file via PyAV
+  - Pipeline picks up the saved file exactly as before
 
-TTS: edge-tts → en-US-JennyNeural
+TTS: edge-tts → en-US-JennyNeural (online)
+     Silent fallback when offline
 """
 
 import asyncio
-import base64
-import http.server
-import json
-import socket
-import sys
+import queue
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Optional
+import sys
 
+import av
 import streamlit as st
-import streamlit.components.v1 as components
+from streamlit_webrtc import webrtc_streamer, WebRtcMode, RTCConfiguration
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -32,6 +32,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.utils.logger import get_logger
 logger = get_logger("recorder")
+
+# ── STUN servers so WebRTC works on LAN/localhost ─────────────────────────────
+RTC_CONFIG = RTCConfiguration(
+    iceServers=[{"urls": ["stun:stun.l.google.com:19302"]}]
+)
 
 
 # ============================================================================
@@ -57,7 +62,7 @@ def speak_text(text: str, output_path: Optional[str] = None) -> Optional[str]:
             asyncio.run(_gen())
         return output_path
     except Exception as e:
-        logger.warning(f"TTS failed: {e}")
+        logger.warning(f"TTS failed (offline?): {e}")
         return None
 
 
@@ -73,402 +78,327 @@ def render_tts_player(question_text: str, question_id: str) -> None:
         with open(path, "rb") as f:
             st.audio(f.read(), format="audio/mp3", autoplay=True)
     else:
-        st.caption("⚠️ Audio unavailable — please read the question above.")
+        st.caption("⚠️ Audio unavailable (offline) — read the question above.")
 
 
 # ============================================================================
-# RECORDER HTML PAGE
-# Placeholders replaced at request time: {PORT} {QID} {LIMIT} {AUTOSTART}
+# FRAME COLLECTOR
+# Thread-safe queues that receive frames from the webrtc callback thread
+# and hold them until the main thread saves them to disk.
 # ============================================================================
 
-_RECORDER_PAGE = """<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Interview Recorder</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    background: #0d1117;
-    color: #c9d1d9;
-    padding: 20px;
-    max-width: 640px;
-    margin: 0 auto;
-  }
-  h2 { color: #58a6ff; font-size: 16px; margin-bottom: 14px; font-weight: 600; }
-  video {
-    width: 100%; max-height: 280px; background: #161b22;
-    border-radius: 10px; display: block; margin-bottom: 14px;
-    border: 1px solid #30363d;
-  }
-  .timer {
-    font-size: 28px; font-weight: bold; color: #e3b341;
-    text-align: center; margin: 10px 0;
-    font-variant-numeric: tabular-nums; letter-spacing: 2px;
-  }
-  #status {
-    font-size: 13px; color: #8b949e; padding: 10px 14px;
-    background: #161b22; border-radius: 8px; border: 1px solid #30363d;
-    min-height: 42px; margin-bottom: 12px; line-height: 1.5;
-  }
-  .btn-row { display: flex; gap: 10px; margin-bottom: 12px; }
-  button {
-    padding: 12px 20px; border-radius: 8px; border: none;
-    cursor: pointer; font-size: 14px; font-weight: 700; flex: 1;
-  }
-  button:disabled { opacity: 0.30; cursor: not-allowed; }
-  #stopBtn  { background: #e3b341; color: #0d1117; }
-  #retryBtn { background: #30363d; color: #c9d1d9; display: none; }
-  .dot {
-    display: inline-block; width: 10px; height: 10px;
-    background: #f85149; border-radius: 50%; margin-right: 6px;
-    animation: blink 1s infinite;
-  }
-  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
-  .perm-warn {
-    background: #161b22; border: 1px solid #f85149; border-radius: 8px;
-    padding: 14px; font-size: 13px; color: #f85149; line-height: 1.6;
-    display: none; margin-bottom: 12px;
-  }
-  .success-box {
-    background: #0d2119; border: 1px solid #3fb950; border-radius: 8px;
-    padding: 16px; font-size: 14px; color: #3fb950; text-align: center;
-    display: none; margin-top: 12px;
-  }
-</style>
-</head>
-<body>
-
-<h2>Interview Recorder — __QID__</h2>
-
-<video id="preview" autoplay muted playsinline></video>
-<video id="playback" controls style="display:none; margin-bottom:12px;"></video>
-
-<div class="perm-warn" id="permWarn">
-  Camera or microphone access was denied.<br><br>
-  To fix: click the camera icon in your browser address bar,
-  select Allow, then refresh this page.
-</div>
-
-<div class="timer" id="timer">00:00</div>
-<div id="status">Initialising camera...</div>
-
-<div class="btn-row">
-  <button id="stopBtn"  onclick="stopRec()"    disabled>Stop &amp; Submit</button>
-  <button id="retryBtn" onclick="retryUpload()">Retry Upload</button>
-</div>
-
-<div class="success-box" id="successBox">
-  Answer submitted successfully!<br>
-  <span style="font-size:12px; color:#8b949e; margin-top:6px; display:block;">
-    Return to the interview tab. Next question appears automatically.
-  </span>
-</div>
-
-<script>
-var PORT      = __PORT__;
-var QID       = "__QID__";
-var LIMIT     = __LIMIT__;
-var AUTOSTART = __AUTOSTART__;
-
-var mr, chunks = [], stream, timerInt, elapsed = 0;
-var submitting = false, lastBlob = null;
-
-var preview    = document.getElementById('preview');
-var playback   = document.getElementById('playback');
-var stopBtn    = document.getElementById('stopBtn');
-var retryBtn   = document.getElementById('retryBtn');
-var statusEl   = document.getElementById('status');
-var timerEl    = document.getElementById('timer');
-var permWarn   = document.getElementById('permWarn');
-var successBox = document.getElementById('successBox');
-
-function initCamera() {
-  navigator.mediaDevices.getUserMedia({video: true, audio: true})
-    .then(function(s) {
-      stream = s;
-      preview.srcObject = stream;
-      if (AUTOSTART) {
-        statusEl.textContent = 'Camera ready — recording starts in 1 second...';
-        setTimeout(startRec, 1000);
-      } else {
-        statusEl.textContent = 'Camera ready.';
-      }
-    })
-    .catch(function(e) {
-      permWarn.style.display = 'block';
-      statusEl.textContent   = 'Camera access required. See instructions above.';
-      console.error('getUserMedia error:', e);
-    });
-}
-
-function fmt(s) {
-  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-}
-
-function startRec() {
-  if (!stream) return;
-  chunks = []; elapsed = 0; submitting = false; lastBlob = null;
-
-  var mime = (typeof MediaRecorder !== 'undefined' &&
-              MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus'))
-    ? 'video/webm;codecs=vp9,opus' : 'video/webm';
-
-  mr = new MediaRecorder(stream, {mimeType: mime});
-  mr.ondataavailable = function(e) { if (e.data.size > 0) chunks.push(e.data); };
-  mr.onstop = onStop;
-  mr.start(1000);
-
-  stopBtn.disabled         = false;
-  playback.style.display   = 'none';
-  preview.style.display    = 'block';
-  retryBtn.style.display   = 'none';
-  successBox.style.display = 'none';
-  statusEl.innerHTML       = '<span class="dot"></span>Recording in progress...';
-
-  timerInt = setInterval(function() {
-    elapsed++;
-    timerEl.textContent = fmt(elapsed);
-    if (elapsed >= LIMIT) stopRec();
-  }, 1000);
-}
-
-function stopRec() {
-  if (mr && mr.state !== 'inactive') mr.stop();
-  clearInterval(timerInt);
-  stopBtn.disabled     = true;
-  statusEl.textContent = 'Processing recording...';
-}
-
-function onStop() {
-  lastBlob = new Blob(chunks, {type: 'video/webm'});
-  var url  = URL.createObjectURL(lastBlob);
-  playback.src           = url;
-  playback.style.display = 'block';
-  preview.style.display  = 'none';
-  statusEl.textContent   = 'Recording done (' + fmt(elapsed) + '). Uploading...';
-  upload(lastBlob);
-}
-
-function upload(blob) {
-  if (submitting) return;
-  submitting = true;
-  retryBtn.style.display = 'none';
-
-  var reader = new FileReader();
-  reader.onloadend = function() {
-    var b64 = reader.result.split(',')[1];
-    fetch('http://localhost:' + PORT + '/upload', {
-      method:  'POST',
-      headers: {'Content-Type': 'application/json'},
-      body:    JSON.stringify({blob: b64, question_id: QID})
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (d.status === 'ok') {
-        statusEl.textContent     = '';
-        successBox.style.display = 'block';
-      } else {
-        statusEl.textContent   = 'Upload failed: ' + JSON.stringify(d);
-        retryBtn.style.display = 'inline-block';
-        submitting = false;
-      }
-    })
-    .catch(function(e) {
-      statusEl.textContent   = 'Network error: ' + e.message + '. Click Retry.';
-      retryBtn.style.display = 'inline-block';
-      submitting = false;
-    });
-  };
-  reader.readAsDataURL(blob);
-}
-
-function retryUpload() {
-  if (lastBlob) {
-    submitting = false;
-    statusEl.textContent = 'Retrying upload...';
-    upload(lastBlob);
-  }
-}
-
-// Start on load
-initCamera();
-</script>
-</body>
-</html>
-"""
-
-
-# ============================================================================
-# INTERVIEW SERVER
-# ============================================================================
-
-class InterviewServer:
+class FrameCollector:
     """
-    Serves recorder HTML on GET /?qid=X&limit=Y&autostart=1
-    Accepts video blobs on POST /upload
-    One instance per session — stored in st.session_state.
+    Collects raw video and audio frames from streamlit-webrtc callbacks.
+    Thread-safe: callback thread writes, main thread reads.
     """
 
-    def __init__(self, recordings_dir: str):
-        self.recordings_dir = Path(recordings_dir)
-        self.recordings_dir.mkdir(parents=True, exist_ok=True)
-        self.port      = self._free_port()
-        self._received = {}
-        self._lock     = threading.Lock()
-        self._start_server()
-        logger.info(f"InterviewServer started on port {self.port}")
+    def __init__(self):
+        self._video_q: queue.Queue = queue.Queue()
+        self._audio_q: queue.Queue = queue.Queue()
+        self._recording = False
+        self._lock = threading.Lock()
 
-    @staticmethod
-    def _free_port() -> int:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("", 0))
-            return s.getsockname()[1]
-
-    def _start_server(self):
-        received       = self._received
-        lock           = self._lock
-        recordings_dir = self.recordings_dir
-        port           = self.port
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-
-            def do_GET(self):
-                from urllib.parse import urlparse, parse_qs
-                parsed    = urlparse(self.path)
-                params    = parse_qs(parsed.query)
-                qid       = params.get("qid",       ["Q1"])[0]
-                limit     = params.get("limit",     ["180"])[0]
-                autostart = params.get("autostart", ["1"])[0]
-
-                page = (
-                    _RECORDER_PAGE
-                    .replace("__PORT__",      str(port))
-                    .replace("__QID__",       qid)
-                    .replace("__LIMIT__",     limit)
-                    .replace("__AUTOSTART__", autostart)
-                )
-
-                encoded = page.encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type",   "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(encoded)))
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Permissions-Policy", "camera=*, microphone=*")
-                self.end_headers()
-                self.wfile.write(encoded)
-
-            def do_POST(self):
-                if self.path != "/upload":
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-
-                length = int(self.headers.get("Content-Length", 0))
-                body   = json.loads(self.rfile.read(length))
-                qid    = body.get("question_id", "Q1")
-
-                try:
-                    blob  = base64.b64decode(body["blob"])
-                    fpath = recordings_dir / f"{qid}.webm"
-                    fpath.write_bytes(blob)
-                    with lock:
-                        received[qid] = str(fpath)
-                    logger.info(f"Recording saved: {fpath}  ({len(blob)/1024:.1f} KB)")
-                    self._ok({"status": "ok", "path": str(fpath)})
-                except Exception as e:
-                    logger.error(f"Upload failed for {qid}: {e}")
-                    self.send_response(500)
-                    self.end_headers()
-                    self.wfile.write(str(e).encode())
-
-            def do_OPTIONS(self):
-                self.send_response(200)
-                self._cors()
-                self.end_headers()
-
-            def _ok(self, data: dict):
-                body = json.dumps(data).encode()
-                self.send_response(200)
-                self.send_header("Content-Type",   "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self._cors()
-                self.end_headers()
-                self.wfile.write(body)
-
-            def _cors(self):
-                self.send_header("Access-Control-Allow-Origin",  "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
-
-            def log_message(self, *_):
-                pass  # Suppress request logs
-
-        srv = http.server.HTTPServer(("localhost", self.port), Handler)
-        t   = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-
-    def check_received(self, qid: str) -> Optional[str]:
+    def start(self):
         with self._lock:
-            return self._received.get(qid)
+            # Drain any leftover frames from previous question
+            while not self._video_q.empty():
+                self._video_q.get_nowait()
+            while not self._audio_q.empty():
+                self._audio_q.get_nowait()
+            self._recording = True
 
-    def clear(self, qid: str):
+    def stop(self):
         with self._lock:
-            self._received.pop(qid, None)
+            self._recording = False
+
+    @property
+    def is_recording(self) -> bool:
+        with self._lock:
+            return self._recording
+
+    def add_video(self, frame: av.VideoFrame):
+        if self._recording:
+            self._video_q.put_nowait(frame)
+
+    def add_audio(self, frame: av.AudioFrame):
+        if self._recording:
+            self._audio_q.put_nowait(frame)
+
+    def save_to_file(self, output_path: str) -> bool:
+        """
+        Mux collected frames into a .webm file using PyAV.
+        Returns True on success, False if no frames were collected.
+        """
+        video_frames = []
+        audio_frames = []
+
+        while not self._video_q.empty():
+            try:
+                video_frames.append(self._video_q.get_nowait())
+            except queue.Empty:
+                break
+
+        while not self._audio_q.empty():
+            try:
+                audio_frames.append(self._audio_q.get_nowait())
+            except queue.Empty:
+                break
+
+        if not video_frames:
+            logger.warning("No video frames collected — recording may be empty")
+            return False
+
+        logger.info(
+            f"Saving recording: {len(video_frames)} video frames, "
+            f"{len(audio_frames)} audio frames → {output_path}"
+        )
+
+        try:
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+
+            container = av.open(output_path, mode="w", format="webm")
+
+            # ── Video stream ──────────────────────────────────────────────────
+            vstream = container.add_stream("vp8", rate=15)
+            vstream.width   = video_frames[0].width
+            vstream.height  = video_frames[0].height
+            vstream.pix_fmt = "yuv420p"
+
+            # ── Audio stream (only if we have audio) ──────────────────────────
+            astream = None
+            if audio_frames:
+                astream = container.add_stream("opus")
+
+            # ── Write video frames ────────────────────────────────────────────
+            for i, vf in enumerate(video_frames):
+                vf_yuv = vf.reformat(format="yuv420p")
+                packet = vstream.encode(vf_yuv)
+                if packet:
+                    container.mux(packet)
+
+            # Flush video encoder
+            for packet in vstream.encode():
+                container.mux(packet)
+
+            # ── Write audio frames ────────────────────────────────────────────
+            if astream and audio_frames:
+                for af in audio_frames:
+                    packets = astream.encode(af)
+                    if packets:
+                        container.mux(packets)
+                for packet in astream.encode():
+                    container.mux(packet)
+
+            container.close()
+
+            size_kb = Path(output_path).stat().st_size / 1024
+            logger.info(f"Recording saved: {size_kb:.1f} KB")
+            return True
+
+        except Exception as e:
+            logger.error(f"Failed to save recording: {e}")
+            return False
 
 
 # ============================================================================
-# STREAMLIT HELPERS
+# STREAMLIT COMPONENT
 # ============================================================================
 
-def get_interview_server(recordings_dir: str) -> InterviewServer:
-    """Singleton — one server per Streamlit session."""
-    key = "interview_server"
+def get_collector(question_id: str) -> FrameCollector:
+    """One FrameCollector per question, stored in session state."""
+    key = f"collector_{question_id}"
     if key not in st.session_state:
-        st.session_state[key] = InterviewServer(recordings_dir)
+        st.session_state[key] = FrameCollector()
     return st.session_state[key]
 
 
 def render_recorder(
     question_id: str,
     time_limit_seconds: int,
-    server: "InterviewServer",
+    server=None,          # kept for API compatibility — unused with webrtc
     height: int = 420,
 ) -> None:
     """
-    Opens the recorder in a new tab using st.link_button (rendered in main
-    Streamlit DOM, not inside a sandboxed iframe — so camera permission works).
+    Render an in-Streamlit video recorder using streamlit-webrtc.
+    Camera and microphone work natively — no new tabs needed.
+
+    State keys used (all prefixed with question_id):
+        rec_state_{qid}  : "idle" | "recording" | "stopped" | "saved"
+        rec_start_{qid}  : float timestamp when recording started
+        rec_path_{qid}   : str path to saved .webm file
     """
-    url = (
-        f"http://localhost:{server.port}/"
-        f"?qid={question_id}&limit={time_limit_seconds}&autostart=1"
+    collector  = get_collector(question_id)
+    state_key  = f"rec_state_{question_id}"
+    start_key  = f"rec_start_{question_id}"
+    path_key   = f"rec_path_{question_id}"
+
+    if state_key not in st.session_state:
+        st.session_state[state_key] = "idle"
+
+    rec_state = st.session_state[state_key]
+
+    # ── WebRTC streamer ───────────────────────────────────────────────────────
+    # SENDONLY: browser sends camera+mic to server. Server collects frames.
+    # We don't send anything back so there's no echo or playback stream.
+
+    def video_frame_callback(frame: av.VideoFrame) -> av.VideoFrame:
+        collector.add_video(frame)
+        return frame  # must return a frame even in SENDONLY
+
+    def audio_frame_callback(frame: av.AudioFrame) -> av.AudioFrame:
+        collector.add_audio(frame)
+        return frame
+
+    ctx = webrtc_streamer(
+        key=f"webrtc_{question_id}",
+        mode=WebRtcMode.SENDONLY,
+        rtc_configuration=RTC_CONFIG,
+        video_frame_callback=video_frame_callback,
+        audio_frame_callback=audio_frame_callback,
+        media_stream_constraints={
+            "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},
+            "audio": True,
+        },
+        async_processing=True,
     )
 
-    st.markdown(
-        """
-        <div style="background:#161b22; border:1px solid #30363d;
-             border-radius:10px; padding:20px; margin:12px 0;">
-        """,
-        unsafe_allow_html=True,
-    )
+    # ── Recording controls ────────────────────────────────────────────────────
+    st.markdown("<br>", unsafe_allow_html=True)
 
-    st.link_button(
-        "🎥 Open Recorder (New Tab)",
-        url,
-        type="primary",
-        use_container_width=True,
-    )
+    if ctx.state.playing:
+        # WebRTC is active — show recording controls
+        col_start, col_stop = st.columns(2)
 
-    st.markdown(
-        """
-        <p style="color:#8b949e; font-size:13px; margin:10px 0 0 0;
-             text-align:center; line-height:1.6;">
-            A new tab opens. Allow camera &amp; microphone when prompted.<br>
-            Recording starts automatically. Return here after submitting —
-            this page checks every 3 seconds.
-        </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+        with col_start:
+            if rec_state == "idle":
+                if st.button(
+                    "🔴 Start Recording",
+                    key=f"start_btn_{question_id}",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    collector.start()
+                    st.session_state[state_key] = "recording"
+                    st.session_state[start_key] = time.time()
+                    st.rerun()
+
+        with col_stop:
+            if rec_state == "recording":
+                elapsed = int(time.time() - st.session_state.get(start_key, time.time()))
+                remaining = max(0, time_limit_seconds - elapsed)
+
+                if st.button(
+                    f"⏹ Stop & Submit  ({remaining}s left)",
+                    key=f"stop_btn_{question_id}",
+                    type="secondary",
+                    use_container_width=True,
+                ):
+                    collector.stop()
+                    st.session_state[state_key] = "stopped"
+                    st.rerun()
+
+        # ── Status display ────────────────────────────────────────────────────
+        if rec_state == "idle":
+            st.info("Camera connected. Press **Start Recording** when ready.")
+
+        elif rec_state == "recording":
+            elapsed  = int(time.time() - st.session_state.get(start_key, time.time()))
+            remaining = max(0, time_limit_seconds - elapsed)
+
+            st.markdown(
+                f"""
+                <div style="background:#0d2119; border:1px solid #3fb950;
+                     border-radius:8px; padding:12px; text-align:center;">
+                    <span style="color:#f85149; font-size:12px;">⏺ RECORDING</span>
+                    <span style="color:#e3b341; font-size:20px; font-weight:bold;
+                          margin-left:16px; font-variant-numeric:tabular-nums;">
+                        {elapsed // 60:02d}:{elapsed % 60:02d}
+                    </span>
+                    <span style="color:#8b949e; font-size:12px; margin-left:16px;">
+                        {remaining}s remaining
+                    </span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # Auto-stop when time limit reached
+            if elapsed >= time_limit_seconds:
+                collector.stop()
+                st.session_state[state_key] = "stopped"
+                st.rerun()
+
+            # Rerun every 2s to update timer
+            time.sleep(2)
+            st.rerun()
+
+        elif rec_state == "stopped":
+            # Save frames to file
+            with st.spinner("Saving recording..."):
+                output_path = str(
+                    PROJECT_ROOT / "output" / "recordings" / f"{question_id}.webm"
+                )
+                ok = collector.save_to_file(output_path)
+
+            if ok:
+                st.session_state[path_key]   = output_path
+                st.session_state[state_key]  = "saved"
+                st.success("✅ Recording saved. Submitting for analysis...")
+                st.rerun()
+            else:
+                st.error("Recording failed — no frames captured. Try again.")
+                st.session_state[state_key] = "idle"
+
+        elif rec_state == "saved":
+            path = st.session_state.get(path_key, "")
+            size = Path(path).stat().st_size / 1024 if path and Path(path).exists() else 0
+            st.success(f"✅ Answer recorded ({size:.0f} KB). Processing in background.")
+
+    else:
+        # WebRTC not yet started
+        if rec_state == "recording":
+            # Connection dropped mid-recording
+            collector.stop()
+            st.session_state[state_key] = "idle"
+            st.warning("Connection lost. Please reconnect and try again.")
+        else:
+            st.info("👆 Click **START** above to connect camera and microphone.")
+
+
+def get_saved_recording(question_id: str) -> Optional[str]:
+    """
+    Returns path to saved recording if available, None otherwise.
+    Used by interview_mode.py instead of server.check_received().
+    """
+    path_key  = f"rec_path_{question_id}"
+    state_key = f"rec_state_{question_id}"
+
+    if st.session_state.get(state_key) == "saved":
+        path = st.session_state.get(path_key)
+        if path and Path(path).exists():
+            return path
+    return None
+
+
+def clear_recording(question_id: str):
+    """Reset recorder state for a question. Call after submitting to pipeline."""
+    for key in [f"rec_state_{question_id}", f"rec_start_{question_id}",
+                f"rec_path_{question_id}", f"collector_{question_id}"]:
+        st.session_state.pop(key, None)
+
+
+# ============================================================================
+# LEGACY — kept so InterviewServer references in interview_mode.py don't break
+# ============================================================================
+
+class InterviewServer:
+    """Stub — no longer used. Kept to avoid import errors."""
+    def __init__(self, *a, **kw):
+        self.port = 0
+    def check_received(self, qid): return None
+    def clear(self, qid): pass
+
+
+def get_interview_server(recordings_dir: str) -> InterviewServer:
+    return InterviewServer()

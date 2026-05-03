@@ -349,10 +349,12 @@ def _render_answering() -> None:
 
     render_recorder(q_id, q["time_limit_seconds"], server)
 
-    # Check if this question's recording arrived
-    received_path = server.check_received(q_id)
+# Check if this question's recording is saved
+    from app.components.recorder import get_saved_recording, clear_recording
+    received_path = get_saved_recording(q_id)
     if received_path:
         st.success(f"✅ Answer for {q_id} received — queuing for analysis.")
+        clear_recording(q_id)
         _queue_and_advance(q_id, received_path, current_idx, session_dir, pq)
         return
 
