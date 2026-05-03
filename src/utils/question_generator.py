@@ -245,13 +245,15 @@ def _generate_rule_based(jd_text: str, cv_text: str) -> list:
     
     try:
         with open(QUESTIONS_JSON, "r", encoding="utf-8") as f:
-            config_questions = json.load(f)
+            raw = json.load(f)
+            # questions.json has {"meta": {...}, "questions": [...]}
+            # We need only the list under "questions" key
+            config_questions = raw.get("questions", []) if isinstance(raw, dict) else raw
     except (FileNotFoundError, json.JSONDecodeError):
         logger.warning(f"Could not load {QUESTIONS_JSON}")
         config_questions = []
-    
+
     if not config_questions:
-        # Fallback: return minimal questions
         return [{
             "id": "Q1",
             "question": "Tell us about your experience with the technologies mentioned in the job description.",
@@ -261,37 +263,40 @@ def _generate_rule_based(jd_text: str, cv_text: str) -> list:
             "difficulty": "medium",
             "source": "rule_based",
         }]
-    
-    # Extract keywords from JD and CV
+
+    # Extract keywords from JD and CV for scoring
     jd_lower = jd_text.lower()
     cv_lower = cv_text.lower()
-    
-    # Score and select top questions based on keyword matches
+
     scored = []
     for q in config_questions:
         score = 0
-        keywords = q.get("keywords", [])
+        # questions.json uses "skills" field, not "keywords"
+        keywords = q.get("skills", q.get("keywords", []))
         for kw in keywords:
             if kw.lower() in jd_lower:
                 score += 2
             if kw.lower() in cv_lower:
                 score += 1
         scored.append((score, q))
-    
-    # Sort by score (descending) and take top NUM_QUESTIONS
+
     scored.sort(key=lambda x: x[0], reverse=True)
-    
+
     for i, (score, q) in enumerate(scored[:NUM_QUESTIONS]):
+        # Derive focus_skill from skills list since questions.json has no focus_skill field
+        skills_list = q.get("skills", [])
+        focus = skills_list[0] if skills_list else "general"
         questions.append({
-            "id": q.get("id", f"Q{i+1}"),
-            "question": q.get("question", ""),
-            "types": q.get("types", ["behavioral"]),
-            "focus_skill": q.get("focus_skill", "general"),
+            "id":                 q.get("id", f"Q{i+1}"),
+            "question":           q.get("question", ""),
+            "types":              q.get("types", ["behavioral"]),
+            "focus_skill":        focus,
             "time_limit_seconds": int(q.get("time_limit_seconds", 150)),
-            "difficulty": q.get("difficulty", "medium"),
-            "source": "rule_based",
+            "difficulty":         q.get("difficulty", "medium"),
+            "answer_keywords":    skills_list[:4],
+            "source":             "rule_based",
         })
-    
+
     return questions
 
 

@@ -737,120 +737,66 @@ class NLPPipeline:
                     "Call run() instead of calling methods directly."
                 )
 
-        # ── Load API key ──────────────────────────────────────────────────────
-        try:
-            api_key = _load_groq_api_key()
-        except EnvironmentError as e:
-            self.logger.error(str(e))
-            self._ai_feedback = {"error": "api_key_not_configured", "detail": str(e)}
-            return self._ai_feedback
-
-        # ── Build metrics payload to send ─────────────────────────────────────
-        # We send only the numbers needed for feedback.
-        # We do NOT send the transcript — AI should not re-analyze text,
-        # only convert our computed numbers into natural language.
-        metrics_payload = {
-            "audio_metrics": {
-                "gross_wpm"              : self._audio_data["wpm_pause"]["gross_wpm"],
-                "net_wpm"                : self._audio_data["wpm_pause"]["net_wpm"],
-                "total_pauses"           : sum(
-                    self._audio_data["wpm_pause"]["pause_counts"].values()
-                ),
-                "long_pauses_count"      : self._audio_data["wpm_pause"]["pause_counts"].get("long", 0),
-                "filler_ratio_percent"   : self._audio_data["fillers"]["filler_ratio_%"],
-                "filler_words_used"      : self._audio_data["fillers"]["filler_counts"],
-                "pitch_variation_percent": self._audio_data["pitch"]["variation_score_%"],
-                "pitch_mean_hz"          : self._audio_data["pitch"]["pitch_mean_hz"]
-            },
-            "nlp_metrics": {
-                "grammar_errors"         : self._grammar_results["total_errors"],
-                "error_density_per_100w" : self._grammar_results["error_density_per_100_words"],
-                "grammar_score"          : self._grammar_results["grammar_score"],
-                "error_types"            : self._grammar_results["error_breakdown"],
-                "vocabulary_root_ttr"    : self._vocab_results["root_ttr"],
-                "lexical_density"        : self._vocab_results["lexical_density"],
-                "avg_word_length"        : self._vocab_results["avg_word_length"],
-                "semantic_coherence"     : self._coherence_results["mean_coherence"],
-                "topic_drift_points"     : self._coherence_results["num_drift_points"]
-            }
+# ── Build metrics for AIFeedbackClient ───────────────────────────────
+        # AIFeedbackClient handles Groq → Gemini → rule-based fallback.
+        # We pass the clean transcript + key scores.
+        # The client's prompt uses grammar_score, coherence_score, net_wpm.
+        metrics_for_client = {
+            "grammar_score":   self._grammar_results["grammar_score"],
+            "coherence_score": self._coherence_results["coherence_score_100"],
+            "net_wpm":         self._audio_data["wpm_pause"]["net_wpm"],
         }
 
-        SYSTEM_PROMPT = """You are an expert interview communication coach.
-You will receive structured metrics from an AI analysis system.
-Based ONLY on these metrics, generate honest, actionable feedback.
-
-Rules:
-- Do not invent problems not supported by the metrics
-- Do not overclaim: you cannot assess content quality, only communication
-- Be specific: reference actual numbers from the metrics
-- Be constructive: every weakness must have a concrete improvement tip
-
-Return ONLY a valid JSON object — no markdown fences, no preamble:
-{
-  "overall_summary": "2-3 honest sentences referencing actual metric values",
-  "communication_score": <integer 0-100>,
-  "strengths": [
-    "specific strength with metric reference",
-    "specific strength with metric reference"
-  ],
-  "improvement_areas": [
-    {
-      "area": "short label",
-      "observation": "what the metric shows",
-      "suggestion": "one concrete, actionable thing to practice"
-    }
-  ],
-  "priority_action": "single most impactful thing to work on first"
-}"""
-
-        USER_PROMPT = (
-            "Here are the communication analysis metrics for this interview candidate.\n"
-            "Generate structured feedback based strictly on these numbers:\n\n"
-            + json.dumps(metrics_payload, indent=2)
-        )
-
-        self.logger.info(f"Calling Groq API ({GROQ_MODEL})...")
-        client     = Groq(api_key=api_key)
-        raw_text   = ""
-
+        self.logger.info("Calling AIFeedbackClient (Groq → Gemini → rule-based)...")
         try:
-            response = client.chat.completions.create(
-                model       = GROQ_MODEL,
-                messages    = [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user",   "content": USER_PROMPT}
-                ],
-                temperature = GROQ_TEMPERATURE,
-                max_tokens  = GROQ_MAX_TOKENS
-            )
+            from src.utils.ai_client import AIFeedbackClient
+            client = AIFeedbackClient()
+            raw_feedback = client.generate(self._clean_text, metrics_for_client)
 
-            raw_text = response.choices[0].message.content.strip()
+            # Normalise keys so rest of pipeline always sees consistent format.
+            # AIFeedbackClient returns "score" (rule-based) or "score" (API).
+            # NLP pipeline expects "communication_score" for the dashboard.
+            # We support both by copying whichever key exists.
+            if "score" in raw_feedback and "communication_score" not in raw_feedback:
+                raw_feedback["communication_score"] = raw_feedback["score"]
 
-            # Strip markdown fences if model added them despite instructions
-            raw_text = re.sub(r'^```(?:json)?\s*', '', raw_text)
-            raw_text = re.sub(r'\s*```$', '', raw_text).strip()
+            # Rule-based returns content_strengths/content_gaps.
+            # Dashboard expects "strengths" list. Map if needed.
+            if "content_strengths" in raw_feedback and "strengths" not in raw_feedback:
+                raw_feedback["strengths"] = raw_feedback["content_strengths"]
 
-            self._ai_feedback = json.loads(raw_text)
+            # Rule-based has no overall_summary — build one from recommendation.
+            if "overall_summary" not in raw_feedback and "recommendation" in raw_feedback:
+                score = raw_feedback.get("communication_score", "N/A")
+                raw_feedback["overall_summary"] = (
+                    f"Rule-based assessment (offline). "
+                    f"Communication score: {score}/100. "
+                    f"{raw_feedback['recommendation']}"
+                )
 
+            # Rule-based has no priority_action — use recommendation.
+            if "priority_action" not in raw_feedback:
+                raw_feedback["priority_action"] = raw_feedback.get(
+                    "recommendation", "Focus on structured STAR answers."
+                )
+
+            self._ai_feedback = raw_feedback
             self.logger.info(
-                f"AI Feedback — score: {self._ai_feedback.get('communication_score', 'N/A')}/100 | "
-                f"strengths: {len(self._ai_feedback.get('strengths', []))} | "
-                f"improvements: {len(self._ai_feedback.get('improvement_areas', []))}"
+                f"AI Feedback — source: {raw_feedback.get('source', 'unknown')} | "
+                f"score: {raw_feedback.get('communication_score', 'N/A')}/100"
             )
-
-        except json.JSONDecodeError as e:
-            # Model returned non-JSON despite explicit instruction
-            self.logger.warning(f"AI response was not valid JSON: {e}")
-            self.logger.warning(f"Raw response (first 200 chars): {raw_text[:200]}")
-            self._ai_feedback = {
-                "error"        : "json_parse_failed",
-                "raw_response" : raw_text
-            }
 
         except Exception as e:
-            # API call failed — network, authentication, quota
-            self.logger.error(f"Groq API call failed: {e}")
-            self._ai_feedback = {"error": str(e)}
+            # Should never reach here — AIFeedbackClient always returns something.
+            # Defensive fallback so dashboard never crashes.
+            self.logger.error(f"AIFeedbackClient failed unexpectedly: {e}")
+            self._ai_feedback = {
+                "communication_score": 0,
+                "overall_summary":     "Feedback unavailable — analysis ran offline.",
+                "strengths":           [],
+                "priority_action":     "Run analysis with internet for full feedback.",
+                "source":              "error_fallback"
+            }
 
         return self._ai_feedback
 
@@ -1027,19 +973,47 @@ Return ONLY a valid JSON object — no markdown fences, no preamble:
         ax5.set_title("Most Repeated Content Words", fontweight='bold', pad=10)
 
         # ── Panel 6: AI feedback text box ─────────────────────────────────────
+# ── Panel 6: AI feedback text box ─────────────────────────────────────
         ax6 = fig.add_subplot(gs[1, 2])
         ax6.axis('off')
-        if "overall_summary" in self._ai_feedback:
-            strengths_str = "\n".join(
-                f"• {s[:55]}" for s in self._ai_feedback.get("strengths", [])[:2]
+
+        # Robust rendering: works for Groq/Gemini output AND rule-based output.
+        # Never crashes even if ai_feedback is {"error": "..."}.
+        fb          = self._ai_feedback if isinstance(self._ai_feedback, dict) else {}
+        has_error   = "error" in fb and "communication_score" not in fb
+        fb_score    = fb.get("communication_score", fb.get("score", "N/A"))
+        fb_summary  = fb.get("overall_summary", "")
+        fb_strengths= fb.get("strengths", fb.get("content_strengths", []))
+        fb_priority = fb.get("priority_action", fb.get("recommendation", ""))
+        fb_source   = fb.get("source", "unknown")
+
+        if has_error:
+            ax6.text(
+                0.5, 0.5,
+                f"Feedback unavailable (offline)\nSource: {fb_source}\n\n"
+                f"Scores above are from deterministic\nanalysis — fully valid.",
+                ha='center', va='center', transform=ax6.transAxes,
+                fontsize=9, color='#e67e22',
+                bbox=dict(boxstyle='round,pad=0.5', facecolor='#fef9e7',
+                          edgecolor='#e67e22', alpha=0.8)
             )
+        else:
+            strengths_str = "\n".join(
+                f"• {str(s)[:55]}" for s in fb_strengths[:2]
+            )
+            source_label = {
+                "groq":       "Groq AI",
+                "gemini":     "Gemini AI",
+                "rule_based": "Rule-Based (offline)",
+                "error_fallback": "Fallback",
+            }.get(fb_source, fb_source)
+
             panel_text = (
-                f"AI Score: {self._ai_feedback.get('communication_score', 'N/A')}/100\n"
+                f"Score: {fb_score}/100  [{source_label}]\n"
                 f"{'─' * 38}\n"
-                f"{self._ai_feedback.get('overall_summary', '')[:180]}\n\n"
+                f"{str(fb_summary)[:180]}\n\n"
                 f"Strengths:\n{strengths_str}\n\n"
-                f"Priority Action:\n"
-                f"{self._ai_feedback.get('priority_action', '')[:100]}"
+                f"Priority Action:\n{str(fb_priority)[:100]}"
             )
             ax6.text(
                 0.04, 0.97, panel_text,
@@ -1051,13 +1025,6 @@ Return ONLY a valid JSON object — no markdown fences, no preamble:
                     edgecolor='#f39c12',
                     alpha=0.9
                 )
-            )
-        else:
-            ax6.text(
-                0.5, 0.5,
-                "AI feedback unavailable\n(check .env file / error log)",
-                ha='center', va='center', transform=ax6.transAxes,
-                fontsize=10, color='gray'
             )
         ax6.set_title("AI Feedback Summary", fontweight='bold', pad=10)
 
