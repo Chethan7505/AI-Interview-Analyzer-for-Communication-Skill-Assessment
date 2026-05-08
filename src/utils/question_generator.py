@@ -60,45 +60,49 @@ def _build_prompt(
     difficulty: str = "mix",
     question_types: list = None,
 ) -> str:
-    """Build the question generation prompt with difficulty and type hints."""
-
     difficulty_map = {
-        "easy":   "Make questions straightforward with a clear expected structure.",
-        "medium": "Use real-world scenarios requiring specific examples.",
-        "hard":   "Use high-pressure, technically demanding questions.",
-        "mix":    "Vary difficulty: 1 easy, 2 medium, 2 hard.",
+        "easy":   "Ask simple, fundamental questions. No work experience required. Focus on concepts, motivation, and college projects.",
+        "medium": "Ask questions about technical fundamentals with practical application. College projects or internships are sufficient context.",
+        "hard":   "Ask questions that require deeper technical understanding — system design basics, algorithm complexity, security fundamentals. Still appropriate for a final-year student.",
+        "mix":    "Vary difficulty: 2 easy (fundamentals/motivation), 2 medium (applied concepts), 1 hard (deeper technical). All appropriate for a final-year BCA student with no full-time work experience.",
     }
     difficulty_instruction = difficulty_map.get(difficulty, difficulty_map["mix"])
 
     if question_types:
         type_instruction = (
             f"Focus primarily on these question types: {', '.join(question_types)}. "
-            f"Each question must still be a hybrid of at least 2 types."
+            f"Each question must be a hybrid of at least 2 types."
         )
     else:
         type_instruction = "Use a balanced mix of behavioral, technical, and HR questions."
 
-    return f"""You are an experienced technical interviewer.
+    return f"""You are interviewing a final-year BCA (Bachelor of Computer Applications) student for their first job or internship.
 
-Given the job description and candidate CV below, generate exactly {NUM_QUESTIONS} interview questions.
+These are FRESHERS with no full-time work experience. They have:
+- College projects and assignments
+- Basic knowledge of programming, databases, networking, OOP
+- Possibly internships or hackathon experience
+- Academic knowledge of CS fundamentals
+
+Generate exactly {NUM_QUESTIONS} interview questions appropriate for this level.
 
 Difficulty instruction: {difficulty_instruction}
 Type instruction: {type_instruction}
 
 Rules:
-- Each question must be a hybrid of at least 2 types from: behavioral, technical, HR
-- Questions must directly reference skills, technologies, or experiences from the JD and CV
-- Each question should be answerable in 90-180 seconds
-- Do NOT ask generic questions — make them specific to this candidate and role
-- For each question, also provide 3-5 keywords that a strong answer MUST contain
+- NEVER ask about "previous company", "your team at work", or assume work experience
+- Frame behavioral questions around college projects, assignments, or learning experiences
+- Technical questions should test fundamentals, not advanced system design
+- Each question should be answerable in 90-150 seconds
+- Provide 3-5 keywords that a strong answer should contain
 
 JOB DESCRIPTION (first 1500 chars):
 {jd_text[:1500]}
 
-CANDIDATE CV (first 1500 chars):
+CANDIDATE BACKGROUND (first 1500 chars):
 {cv_text[:1500]}
 
-Respond ONLY with a valid JSON array. No preamble, no markdown fences.
+Return ONLY a valid JSON array. No preamble, no markdown fences.
 Format:
 [
   {{
@@ -109,8 +113,9 @@ Format:
     "time_limit_seconds": 120,
     "difficulty": "easy",
     "answer_keywords": ["keyword1", "keyword2", "keyword3"]
-  }},
-  ... (exactly {NUM_QUESTIONS} items)
+  }}
+    ... (exactly {NUM_QUESTIONS} items)
+
 ]"""
 
 

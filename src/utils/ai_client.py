@@ -191,21 +191,27 @@ class RuleBasedFeedbackGenerator:
     # STAR method linguistic markers (surface heuristics — not semantic)
     _STAR_MARKERS = {
         "situation": [
-            "when i was", "in my previous", "at my last", "during my",
-            "i was working", "at the time", "a few years ago",
+            "when i was", "in my project", "during my",
+            "i was working on", "in college", "in my course",
+            "for one of my", "in one of my", "we were building",
+            "i was studying", "in my final year",
         ],
         "task": [
-            "i was responsible", "my role was", "i had to", "i needed to",
-            "was tasked with", "i was asked",
+            "i was responsible", "my role was", "i had to",
+            "i needed to", "the goal was", "the requirement was",
+            "i was asked", "we needed to", "the task was",
         ],
         "action": [
-            "i did", "i implemented", "i created", "i led", "i worked",
-            "i developed", "i designed", "i built", "i managed", "i coordinated",
+            "i did", "i implemented", "i created", "i used",
+            "i wrote", "i built", "i developed", "i designed",
+            "i learned", "i researched", "i applied", "i fixed",
+            "i decided", "i chose", "i started", "i worked",
         ],
         "result": [
-            "as a result", "which led to", "we achieved", "i managed to",
-            "the outcome", "resulted in", "we increased", "we reduced",
-            "which improved", "that saved",
+            "as a result", "which led to", "i managed to",
+            "the outcome", "it worked", "we completed",
+            "i learned", "i got", "which helped", "that improved",
+            "successfully", "in the end", "finally",
         ],
     }
 

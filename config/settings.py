@@ -154,8 +154,8 @@ VOCAB_ROOT_TTR_DISPLAY_MAX = 10.0   # Root TTR ÷ this = normalized bar chart va
 # NLP — MODULE 4 (Semantic Coherence)
 # ─────────────────────────────────────────────────────────────────────────────
 
-COHERENCE_DRIFT_THRESHOLD    = 0.30   # Cosine similarity below this = topic drift
-COHERENCE_MIN_SENTENCE_WORDS = 5      # Shorter sentences excluded from analysis
+COHERENCE_DRIFT_THRESHOLD    = 0.25   # Cosine similarity below this = topic drift
+COHERENCE_MIN_SENTENCE_WORDS = 4     # Shorter sentences excluded from analysis
 
 # ─────────────────────────────────────────────────────────────────────────────
 # NLP — MODULE 5 (AI Feedback via Groq)
@@ -307,9 +307,9 @@ AUDIO_SUB_WEIGHTS = {
 # grammar (0.25): errors undermine credibility
 # vocabulary (0.20): richness is a plus but not the primary criterion
 NLP_SUB_WEIGHTS = {
-    "grammar":         0.25,
-    "vocabulary":      0.20,
-    "coherence":       0.30,
+    "grammar":         0.30,
+    "vocabulary":      0.25,
+    "coherence":       0.20,
     "content_quality": 0.25,
 }
 
